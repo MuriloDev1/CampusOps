@@ -1,0 +1,24 @@
+{
+  "name": "campusops",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CampusOps (ApoioLive) — Plataforma de Visibilidade Operacional, Passagem de Turno e Agendamentos para Apoio Técnico de TI",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@campusops/api",
+    "dev:web": "npm run dev --workspace=@campusops/web",
+    "build": "npm run build --workspace=@campusops/shared && npm run build --workspace=@campusops/api && npm run build --workspace=@campusops/web",
+    "typecheck": "npm run typecheck --workspace=@campusops/shared && npm run typecheck --workspace=@campusops/api && npm run typecheck --workspace=@campusops/web",
+    "db:generate": "npm run db:generate --workspace=@campusops/api",
+    "db:push": "npm run db:push --workspace=@campusops/api",
+    "db:migrate": "npm run db:migrate --workspace=@campusops/api",
+    "db:seed": "npm run db:seed --workspace=@campusops/api",
+    "db:studio": "npm run db:studio --workspace=@campusops/api"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

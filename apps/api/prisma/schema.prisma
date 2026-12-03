@@ -1,0 +1,186 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums (Escopo MVP - PRD_CAMPUSOPS.md)
+// ============================================================================
+
+enum TechnicianStatus {
+  AVAILABLE    // Livre na Base (Verde)
+  IN_TICKET    // Em Chamado (Azul)
+  WORKBENCH    // Bancada (Roxo)
+  ROUTINE      // Rotina (Ciano)
+  UNAVAILABLE  // Pausa / Indisponível (Cinza neutro - sem métricas punitivas)
+}
+
+enum UserRole {
+  TECHNICIAN
+  ADMIN
+}
+
+enum RoomType {
+  CLASSROOM
+  COMPUTER_LAB
+  AUDITORIUM
+  TI_BASE
+}
+
+enum RoomEquipment {
+  TV
+  WHITEBOARD
+  PROJECTOR
+}
+
+enum HandoffStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum PrepStatus {
+  NONE
+  PENDING
+  ASSUMED
+  DONE
+}
+
+// ============================================================================
+// Models
+// ============================================================================
+
+model Floor {
+  id          String   @id @default(cuid())
+  number      Int      @unique
+  name        String
+  description String?
+  gridCols    Int      @default(16)
+  gridRows    Int      @default(12)
+
+  rooms       Room[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Room {
+  id            String        @id @default(cuid())
+  code          String        @unique
+  name          String
+  block         String
+  floorId       String
+  floor         Floor         @relation(fields: [floorId], references: [id], onDelete: Cascade)
+
+  // Metadados visuais & estruturais (Data-Driven PixiJS)
+  type          RoomType      @default(CLASSROOM)
+  equipment     RoomEquipment @default(WHITEBOARD)
+  capacity      Int
+  isComputerLab Boolean       @default(false)
+
+  // Posicionamento isométrico (grid 2:1 de 64x32 px)
+  isoX          Int
+  isoY          Int
+  isoWidth      Int           @default(4)
+  isoHeight     Int           @default(4)
+
+  // Coordenadas relativas livres [{ x, y }] para movimentação em 1 clique
+  spawnOffsets  Json
+
+  users          User[]
+  handoffs       ShiftHandoff[]
+  scheduleEvents ScheduleEvent[]
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([floorId])
+  @@index([type])
+}
+
+model User {
+  id             String           @id @default(cuid())
+  name           String
+  username       String           @unique
+  role           UserRole         @default(TECHNICIAN)
+  avatarColor    String           @default("#2563EB")
+
+  // Estado operacional atual (Regra cultural: rastrear apenas a operação, nunca ociosidade)
+  status         TechnicianStatus @default(AVAILABLE)
+  statusText     String?          @db.VarChar(40)
+  currentRoomId  String?
+  currentRoom    Room?            @relation(fields: [currentRoomId], references: [id], onDelete: SetNull)
+  spawnSlotIndex Int              @default(0)
+
+  createdHandoffs  ShiftHandoff[]  @relation("HandoffCreatedBy")
+  assignedHandoffs ShiftHandoff[]  @relation("HandoffAssignedTo")
+  resolvedHandoffs ShiftHandoff[]  @relation("HandoffResolvedBy")
+  preparedEvents   ScheduleEvent[] @relation("SchedulePreparedBy")
+
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([currentRoomId])
+  @@index([status])
+}
+
+model ShiftHandoff {
+  id           String        @id @default(cuid())
+  roomId       String
+  room         Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  problem      String
+  alreadyTried String
+  nextStep     String
+  status       HandoffStatus @default(OPEN)
+
+  createdById  String
+  createdBy    User          @relation("HandoffCreatedBy", fields: [createdById], references: [id])
+
+  assignedToId String?
+  assignedTo   User?         @relation("HandoffAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  resolvedById String?
+  resolvedBy   User?         @relation("HandoffResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt   DateTime?
+
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([roomId])
+  @@index([status])
+}
+
+model ScheduleEvent {
+  id              String     @id @default(cuid())
+  externalId      String?    @unique
+  title           String
+  description     String
+  source          String     @default("centroapoio")
+
+  roomNameRaw     String
+  roomId          String?
+  room            Room?      @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  startsAt        DateTime
+  endsAt          DateTime
+
+  // Destaque automático de demandas de TI
+  requiresTiPrep  Boolean    @default(false)
+  matchedKeywords String[]   @default([])
+  prepStatus      PrepStatus @default(NONE)
+
+  preparedById    String?
+  preparedBy      User?      @relation("SchedulePreparedBy", fields: [preparedById], references: [id], onDelete: SetNull)
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([startsAt])
+  @@index([roomId])
+  @@index([prepStatus])
+}
