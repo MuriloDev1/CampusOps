@@ -9,7 +9,7 @@ import {
   TechnicianStatus,
   UserRole,
 } from '@prisma/client';
-import { TI_PREP_KEYWORDS, type SpawnOffset } from '@campusops/shared';
+import { TI_PREP_KEYWORDS, type AvatarConfig, type SpawnOffset } from '@campusops/shared';
 
 const prisma = new PrismaClient();
 
@@ -421,12 +421,29 @@ async function main() {
   console.log(`✅ ${roomByCode.size} salas sincronizadas nos 3 andares.`);
 
   // 3. Técnicos de TI iniciais
-  const techniciansSeed = [
+  const techniciansSeed: Array<{
+    username: string;
+    name: string;
+    role: UserRole;
+    avatarColor: string;
+    avatarConfig: AvatarConfig;
+    status: TechnicianStatus;
+    statusText: string;
+    roomCode: string;
+    spawnSlotIndex: number;
+  }> = [
     {
       username: 'murilo',
       name: 'Murilo Carvalho',
       role: UserRole.ADMIN,
       avatarColor: '#2563EB',
+      avatarConfig: {
+        skinTone: '#E5A97C',
+        shirtColor: '#2563EB',
+        hairStyle: 'short',
+        hairColor: '#1C1917',
+        glasses: true,
+      },
       status: TechnicianStatus.AVAILABLE,
       statusText: 'Na base acompanhando chamados',
       roomCode: 'BASE-TI',
@@ -437,6 +454,13 @@ async function main() {
       name: 'Lucas Almeida',
       role: UserRole.TECHNICIAN,
       avatarColor: '#10B981',
+      avatarConfig: {
+        skinTone: '#C98758',
+        shirtColor: '#10B981',
+        hairStyle: 'cap',
+        hairColor: '#1E293B',
+        glasses: false,
+      },
       status: TechnicianStatus.IN_TICKET,
       statusText: 'Ligando 20 PCs e abrindo VS Code',
       roomCode: 'LAB-PASCAL',
@@ -446,7 +470,14 @@ async function main() {
       username: 'rafaela',
       name: 'Rafaela Souza',
       role: UserRole.TECHNICIAN,
-      avatarColor: '#F59E0B',
+      avatarColor: '#9F1239',
+      avatarConfig: {
+        skinTone: '#F6D1B1',
+        shirtColor: '#9F1239',
+        hairStyle: 'ponytail',
+        hairColor: '#4A2C1A',
+        glasses: true,
+      },
       status: TechnicianStatus.ROUTINE,
       statusText: 'Testando microfone e projetor',
       roomCode: 'AUDITORIO',
@@ -456,7 +487,14 @@ async function main() {
       username: 'diego',
       name: 'Diego Martins',
       role: UserRole.TECHNICIAN,
-      avatarColor: '#8B5CF6',
+      avatarColor: '#475569',
+      avatarConfig: {
+        skinTone: '#9B603B',
+        shirtColor: '#475569',
+        hairStyle: 'curly',
+        hairColor: '#1C1917',
+        glasses: false,
+      },
       status: TechnicianStatus.WORKBENCH,
       statusText: 'Formatando notebook de docente',
       roomCode: 'BASE-TI',
@@ -467,12 +505,14 @@ async function main() {
   const userByUsername = new Map<string, string>();
   for (const tech of techniciansSeed) {
     const currentRoomId = roomByCode.get(tech.roomCode) ?? null;
+    const avatarConfigJson = tech.avatarConfig as unknown as Prisma.InputJsonValue;
     const user = await prisma.user.upsert({
       where: { username: tech.username },
       update: {
         name: tech.name,
         role: tech.role,
         avatarColor: tech.avatarColor,
+        avatarConfig: avatarConfigJson,
         status: tech.status,
         statusText: tech.statusText,
         currentRoomId,
@@ -483,6 +523,7 @@ async function main() {
         name: tech.name,
         role: tech.role,
         avatarColor: tech.avatarColor,
+        avatarConfig: avatarConfigJson,
         status: tech.status,
         statusText: tech.statusText,
         currentRoomId,

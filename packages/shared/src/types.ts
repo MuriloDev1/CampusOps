@@ -21,6 +21,16 @@ export type RoomVisualState =
   | 'TECH_ACTIVE'
   | 'HANDOFF_ALERT';
 
+export type HairStyle = 'short' | 'ponytail' | 'curly' | 'cap' | 'bald';
+
+export interface AvatarConfig {
+  skinTone: string;
+  shirtColor: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  glasses: boolean;
+}
+
 export interface SpawnOffset {
   x: number;
   y: number;
@@ -40,6 +50,7 @@ export interface UserSummaryDTO {
   name: string;
   username: string;
   avatarColor: string;
+  avatarConfig: AvatarConfig;
   status: TechnicianStatus;
   statusText: string | null;
   currentRoomId: string | null;
@@ -134,6 +145,10 @@ export interface UpdateStatusPayload {
   statusText?: string | null;
 }
 
+export interface UpdateAvatarPayload {
+  avatarConfig: AvatarConfig;
+}
+
 export interface MoveTechnicianPayload {
   userId: string;
   roomId: string;
@@ -149,4 +164,40 @@ export interface CreateHandoffPayload {
 
 export interface AssumePrepPayload {
   userId: string;
+}
+
+export interface UpdateHandoffPayload {
+  action?: 'ASSUME' | 'RESOLVE' | 'REOPEN';
+  status?: HandoffStatus;
+  userId?: string;
+  assignedToId?: string | null;
+  resolvedById?: string | null;
+  problem?: string;
+  alreadyTried?: string;
+  nextStep?: string;
+}
+
+export interface UpdateSchedulePrepPayload {
+  userId?: string;
+  prepStatus?: PrepStatus;
+  moveTechnician?: boolean;
+}
+
+export interface AppStateDTO {
+  floors: FloorWithRoomsDTO[];
+  users: UserDTO[];
+  handoffs: ShiftHandoffDTO[];
+  schedules: ScheduleEventDTO[];
+  serverTime: string;
+}
+
+export interface ScheduleSyncStatusDTO {
+  enabled: boolean;
+  running: boolean;
+  sourceUrl: string;
+  intervalMs: number;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastSyncedCount: number;
 }

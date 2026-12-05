@@ -108,6 +108,7 @@ model User {
   username       String           @unique
   role           UserRole         @default(TECHNICIAN)
   avatarColor    String           @default("#2563EB")
+  avatarConfig   Json?
 
   // Estado operacional atual (Regra cultural: rastrear apenas a operação, nunca ociosidade)
   status         TechnicianStatus @default(AVAILABLE)
