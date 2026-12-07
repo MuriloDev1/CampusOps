@@ -37,28 +37,28 @@ export const VISUAL_STATE_COLORS: Record<
   { border: number; glow: number; hex: string; label: string }
 > = {
   FREE: {
-    border: 0x22c55e,
-    glow: 0x22c55e,
-    hex: '#22C55E',
+    border: 0x2a3a52,
+    glow: 0x2ed47a,
+    hex: '#2ED47A',
     label: 'Livre',
   },
   PREP_PENDING: {
-    border: 0xf59e0b,
-    glow: 0xf59e0b,
-    hex: '#F59E0B',
+    border: 0xffb020,
+    glow: 0xffb020,
+    hex: '#FFB020',
     label: 'Preparo TI pendente',
   },
   TECH_ACTIVE: {
-    border: 0x3b82f6,
-    glow: 0x3b82f6,
-    hex: '#3B82F6',
+    border: 0x3aa0ff,
+    glow: 0x3aa0ff,
+    hex: '#3AA0FF',
     label: 'Técnico no local',
   },
   HANDOFF_ALERT: {
-    border: 0xef4444,
-    glow: 0xef4444,
-    hex: '#EF4444',
-    label: 'Passagem de turno aberta',
+    border: 0xff4d5e,
+    glow: 0xff4d5e,
+    hex: '#FF4D5E',
+    label: 'Passagem aberta',
   },
 };
 

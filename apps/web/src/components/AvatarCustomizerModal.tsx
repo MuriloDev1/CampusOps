@@ -116,7 +116,7 @@ export function AvatarCustomizerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="avatar-modal-title"
@@ -124,16 +124,15 @@ export function AvatarCustomizerModal({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-slate-700/80 bg-slate-900 shadow-2xl sm:rounded-3xl">
+      <div className="panel-surface flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden">
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/70 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b-2 border-line bg-ink-950 px-5 py-3.5">
           <div>
-            <h2 id="avatar-modal-title" className="text-base font-bold text-white sm:text-lg">
-              Meu Avatar — Habbo Lite
+            <h2 id="avatar-modal-title" className="font-display text-base font-bold text-white sm:text-lg">
+              Meu Avatar
             </h2>
             <p className="text-xs text-slate-400">
-              Personalize o visual de <strong className="text-sky-300">{activeUser.name}</strong> no
-              mapa isométrico e na TV Kiosk
+              Visual de <strong className="text-accent">{activeUser.name}</strong> no mapa e na TV
             </p>
           </div>
 
@@ -141,20 +140,20 @@ export function AvatarCustomizerModal({
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
+            className="rounded-[3px] border-2 border-line bg-ink-800 p-1.5 text-slate-300 transition hover:border-slate-400 hover:text-white disabled:opacity-50"
             title="Fechar"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Conteúdo responsivo: Preview 4x + Seletores */}
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-12">
           {/* Coluna Esquerda: Preview Pixel Art Ampliado (4x) */}
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800 bg-[radial-gradient(circle_at_center,_rgba(56,189,248,0.14),_rgba(15,23,42,0.92))] p-5 md:col-span-5">
+          <div className="panel-inset flex flex-col items-center justify-center p-5 md:col-span-5">
             {/* Etiqueta preview acima do boneco */}
             <div
-              className="mb-2 inline-flex items-center gap-1.5 rounded-lg border bg-slate-950/90 px-3 py-1 text-xs font-bold text-white shadow"
+              className="mb-2 inline-flex items-center gap-1.5 rounded-[3px] border-2 bg-ink-950 px-3 py-1 text-xs font-bold text-white"
               style={{ borderColor: draft.shirtColor }}
             >
               <span
@@ -166,18 +165,17 @@ export function AvatarCustomizerModal({
 
             {/* Palco isométrico com zoom 4x (256x256) e image-rendering: pixelated */}
             <div className="relative flex h-56 w-56 items-center justify-center sm:h-64 sm:w-64">
-              {/* Pedestal isométrico sob os pés */}
               <svg
                 viewBox="0 0 120 60"
-                className="pointer-events-none absolute bottom-3 h-20 w-40 opacity-85"
+                className="pointer-events-none absolute bottom-3 h-20 w-40 opacity-90"
               >
                 <polygon
                   points="60,6 114,30 60,54 6,30"
-                  fill="#1e293b"
+                  fill="#0E1522"
                   stroke={draft.shirtColor}
                   strokeWidth="2.5"
                 />
-                <ellipse cx="60" cy="31" rx="26" ry="12" fill="rgba(2,6,23,0.55)" />
+                <ellipse cx="60" cy="31" rx="26" ry="12" fill="rgba(4,7,13,0.65)" />
               </svg>
 
               <canvas
@@ -194,19 +192,19 @@ export function AvatarCustomizerModal({
               <button
                 type="button"
                 onClick={() => handleRotate(-1)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+                className="btn-hard inline-flex items-center gap-1 border-2 border-line bg-ink-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-accent"
                 title="Girar para esquerda"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Girar
               </button>
-              <span className="rounded-lg bg-slate-950/70 px-2.5 py-1 font-mono text-[11px] uppercase text-slate-400">
+              <span className="font-mono-num rounded-[3px] border border-line bg-ink-950 px-2.5 py-1 text-[11px] text-slate-400">
                 {currentDirection}
               </span>
               <button
                 type="button"
                 onClick={() => handleRotate(1)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+                className="btn-hard inline-flex items-center gap-1 border-2 border-line bg-ink-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-accent"
                 title="Girar para direita"
               >
                 Girar
@@ -219,8 +217,8 @@ export function AvatarCustomizerModal({
           <div className="space-y-4 md:col-span-7">
             {/* 1. Cor da Camisa */}
             <div>
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
-                Cor da Camisa (Uniforme)
+              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
+                Cor da camisa
               </span>
               <div className="flex flex-wrap gap-2">
                 {AVATAR_SHIRT_COLORS.map((swatch) => {
@@ -230,18 +228,18 @@ export function AvatarCustomizerModal({
                       key={swatch.hex}
                       type="button"
                       onClick={() => setDraft((prev) => ({ ...prev, shirtColor: swatch.hex }))}
-                      className={`group flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      className={`group flex items-center gap-2 rounded-[3px] border-2 px-2.5 py-1.5 text-xs font-semibold transition ${
                         selected
-                          ? 'border-sky-400 bg-sky-500/15 text-white ring-1 ring-sky-400/50'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                          ? 'border-accent bg-ink-800 text-white'
+                          : 'border-line bg-ink-950 text-slate-300 hover:border-slate-500'
                       }`}
                       title={swatch.label}
                     >
                       <span
-                        className="flex h-5 w-5 items-center justify-center rounded-full border border-white/25 shadow-inner"
+                        className="flex h-5 w-5 items-center justify-center rounded-full border border-white/30"
                         style={{ backgroundColor: swatch.hex }}
                       >
-                        {selected && <Check className="h-3 w-3 text-white drop-shadow" />}
+                        {selected && <Check className="h-3 w-3 text-white" />}
                       </span>
                       <span>{swatch.label}</span>
                     </button>
@@ -252,10 +250,10 @@ export function AvatarCustomizerModal({
 
             {/* 2. Tom de Pele */}
             <div>
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
-                Tom de Pele
+              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
+                Tom de pele
               </span>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-wrap gap-2">
                 {AVATAR_SKIN_TONES.map((swatch) => {
                   const selected = draft.skinTone.toUpperCase() === swatch.hex.toUpperCase();
                   return (
@@ -263,10 +261,10 @@ export function AvatarCustomizerModal({
                       key={swatch.hex}
                       type="button"
                       onClick={() => setDraft((prev) => ({ ...prev, skinTone: swatch.hex }))}
-                      className={`flex flex-col items-center gap-1 rounded-xl border px-3 py-2 transition ${
+                      className={`flex flex-col items-center gap-1 rounded-[3px] border-2 px-3 py-2 transition ${
                         selected
-                          ? 'border-sky-400 bg-sky-500/15 text-white'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                          ? 'border-accent bg-ink-800 text-white'
+                          : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500'
                       }`}
                       title={swatch.label}
                     >
@@ -274,9 +272,9 @@ export function AvatarCustomizerModal({
                         className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white/30"
                         style={{ backgroundColor: swatch.hex }}
                       >
-                        {selected && <Check className="h-3.5 w-3.5 text-slate-950" />}
+                        {selected && <Check className="h-3.5 w-3.5 text-ink-950" />}
                       </span>
-                      <span className="text-[10px] font-semibold">{swatch.label}</span>
+                      <span className="text-[11px] font-semibold">{swatch.label}</span>
                     </button>
                   );
                 })}
@@ -285,8 +283,8 @@ export function AvatarCustomizerModal({
 
             {/* 3. Estilo de Cabelo / Boné */}
             <div>
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
-                Cabelo / Boné
+              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
+                Cabelo ou boné
               </span>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                 {AVATAR_HAIR_STYLES.map((style) => {
@@ -296,10 +294,10 @@ export function AvatarCustomizerModal({
                       key={style}
                       type="button"
                       onClick={() => setDraft((prev) => ({ ...prev, hairStyle: style }))}
-                      className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-center transition ${
+                      className={`flex flex-col items-center justify-center gap-1 rounded-[3px] border-2 px-2 py-2.5 text-center transition ${
                         selected
-                          ? 'border-sky-400 bg-sky-500/20 text-white shadow'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                          ? 'border-accent bg-ink-800 text-white'
+                          : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
                       }`}
                     >
                       <HairStyleIcon style={style} />
@@ -314,8 +312,8 @@ export function AvatarCustomizerModal({
 
             {/* 4. Cor do Cabelo / Boné */}
             <div className={draft.hairStyle === 'bald' ? 'opacity-45' : ''}>
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
-                {draft.hairStyle === 'cap' ? 'Cor do Boné' : 'Cor do Cabelo'}
+              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
+                {draft.hairStyle === 'cap' ? 'Cor do boné' : 'Cor do cabelo'}
               </span>
               <div className="flex flex-wrap gap-2">
                 {AVATAR_HAIR_COLORS.map((swatch) => {
@@ -326,10 +324,10 @@ export function AvatarCustomizerModal({
                       type="button"
                       disabled={draft.hairStyle === 'bald'}
                       onClick={() => setDraft((prev) => ({ ...prev, hairColor: swatch.hex }))}
-                      className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition disabled:cursor-not-allowed ${
+                      className={`flex h-9 w-9 items-center justify-center rounded-[3px] border-2 transition disabled:cursor-not-allowed ${
                         selected
-                          ? 'scale-110 border-sky-400 ring-2 ring-sky-400/50'
-                          : 'border-slate-700 hover:scale-105'
+                          ? 'scale-105 border-accent'
+                          : 'border-line hover:border-slate-400'
                       }`}
                       style={{ backgroundColor: swatch.hex }}
                       title={swatch.label}
@@ -344,12 +342,12 @@ export function AvatarCustomizerModal({
             </div>
 
             {/* 5. Óculos (Toggle) */}
-            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between rounded-[3px] border-2 border-line bg-ink-950 px-3.5 py-2.5">
               <div className="flex items-center gap-2.5">
-                <Glasses className="h-5 w-5 text-sky-400" />
+                <Glasses className="h-5 w-5 text-accent" />
                 <div>
                   <p className="text-xs font-bold text-white">Óculos</p>
-                  <p className="text-[11px] text-slate-400">Armação pixel art sobre o rosto</p>
+                  <p className="text-[11px] text-slate-400">Armação pixel art sobre os olhos</p>
                 </div>
               </div>
 
@@ -358,12 +356,14 @@ export function AvatarCustomizerModal({
                 role="switch"
                 aria-checked={draft.glasses}
                 onClick={() => setDraft((prev) => ({ ...prev, glasses: !prev.glasses }))}
-                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
-                  draft.glasses ? 'bg-sky-500' : 'bg-slate-700'
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-[3px] border-2 transition ${
+                  draft.glasses
+                    ? 'border-accent bg-accent'
+                    : 'border-line bg-ink-800'
                 }`}
               >
                 <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  className={`inline-block h-4 w-4 transform rounded-[2px] bg-ink-950 transition ${
                     draft.glasses ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
@@ -373,12 +373,12 @@ export function AvatarCustomizerModal({
         </div>
 
         {/* Rodapé */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-slate-800 bg-slate-950/80 px-5 py-3.5">
+        <div className="flex items-center justify-end gap-2.5 border-t-2 border-line bg-ink-950 px-5 py-3.5">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+            className="btn-hard border-2 border-line bg-ink-800 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-400 disabled:opacity-50"
           >
             Cancelar
           </button>
@@ -386,10 +386,10 @@ export function AvatarCustomizerModal({
             type="button"
             disabled={saving}
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-sky-950/50 transition hover:bg-sky-500 disabled:opacity-60"
+            className="btn-hard inline-flex items-center gap-2 border-2 border-accent bg-accent px-5 py-2 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
           >
             <Save className="h-4 w-4" />
-            {saving ? 'Salvando…' : 'Salvar Visual'}
+            {saving ? 'Salvando…' : 'Salvar visual'}
           </button>
         </div>
       </div>

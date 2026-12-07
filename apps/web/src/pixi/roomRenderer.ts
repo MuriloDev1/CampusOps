@@ -15,32 +15,33 @@ interface RoomPalette {
 
 const ROOM_PALETTES: Record<RoomType, RoomPalette> = {
   TI_BASE: {
-    floor: 0x1e3a5f,
-    floorAlt: 0x244672,
-    wallLeft: 0x162b47,
-    wallRight: 0x1b3456,
-    wallTop: 0x3b82f6,
+    floor: 0x162436,
+    floorAlt: 0x1d2e45,
+    wallLeft: 0x101b29,
+    wallRight: 0x142233,
+    wallTop: 0x1fb6a6,
   },
   COMPUTER_LAB: {
-    floor: 0x263248,
-    floorAlt: 0x2d3c56,
-    wallLeft: 0x1c2536,
-    wallRight: 0x222d42,
-    wallTop: 0x6366f1,
+    floor: 0x192334,
+    floorAlt: 0x202d42,
+    wallLeft: 0x121a28,
+    wallRight: 0x162030,
+    wallTop: 0x3b4d68,
   },
   AUDITORIUM: {
-    floor: 0x3c2734,
-    floorAlt: 0x472e3d,
-    wallLeft: 0x2b1b25,
-    wallRight: 0x34212d,
-    wallTop: 0xec4899,
+    // Neutro dessaturado quando sem estado (cor é reservada exclusivamente para estado)
+    floor: 0x1c2431,
+    floorAlt: 0x232d3d,
+    wallLeft: 0x141b25,
+    wallRight: 0x18202c,
+    wallTop: 0x45556e,
   },
   CLASSROOM: {
-    floor: 0x2a3340,
-    floorAlt: 0x313c4b,
-    wallLeft: 0x1f2630,
-    wallRight: 0x252e3a,
-    wallTop: 0x64748b,
+    floor: 0x1a2230,
+    floorAlt: 0x212c3d,
+    wallLeft: 0x131a25,
+    wallRight: 0x171f2c,
+    wallTop: 0x3d4e66,
   },
 };
 
@@ -294,7 +295,7 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
   }
 
   if (type === 'AUDITORIUM') {
-    // Palco elevado na frente + caixas de som laterais
+    // Palco elevado na frente + caixas de som laterais (tons neutros dessaturados)
     drawIsoBox(
       g,
       isoX + 0.35,
@@ -302,10 +303,10 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
       isoWidth - 0.7,
       0.75,
       6,
-      0x7c2d12,
-      0x431407,
-      0x5a1e0c,
-      0xfb923c,
+      0x475569,
+      0x273244,
+      0x334155,
+      0x64748b,
     );
     // Caixas de som (PA)
     drawIsoBox(g, isoX + 0.25, isoY + 0.22, 0.36, 0.36, 18, 0x1e293b, 0x090d16, 0x111827);
@@ -320,7 +321,7 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
       0x090d16,
       0x111827,
     );
-    // Fileiras de poltronas no fundo do auditório
+    // Fileiras de poltronas em degraus (slate neutro, sem magenta)
     for (let row = 0; row < 2; row++) {
       const ry = isoY + isoHeight - 1.35 + row * 0.62;
       drawIsoBox(
@@ -330,9 +331,9 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
         isoWidth - 0.9,
         0.36,
         7 + row * 2,
-        0x9f1239,
-        0x4c0519,
-        0x881337,
+        0x3b4a62,
+        0x222c3c,
+        0x2c384d,
       );
     }
     return;
