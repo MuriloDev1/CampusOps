@@ -5,7 +5,7 @@ import {
   CheckCircle2,
   DoorOpen,
   Info,
-  Map as MapIcon,
+  X,
   XCircle,
 } from 'lucide-react';
 import type { RoomDTO } from '@campusops/shared';
@@ -17,10 +17,10 @@ import { RoomDetailDrawer } from '../components/RoomDetailDrawer.js';
 import { ScheduleTimeline } from '../components/ScheduleTimeline.js';
 import { TopBar } from '../components/TopBar.js';
 import type { useCampusOpsState } from '../hooks/useCampusOpsState.js';
+import { formatCompactRoomLabel } from '../lib/statusTokens.js';
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
 
 type SideTab = 'room' | 'handoffs' | 'schedules';
-type MobileView = 'map' | 'room' | 'handoffs' | 'schedules';
 
 interface OperationsPageProps {
   ops: ReturnType<typeof useCampusOpsState>;
@@ -30,7 +30,7 @@ interface OperationsPageProps {
 export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<SideTab>('handoffs');
-  const [mobileView, setMobileView] = useState<MobileView>('map');
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [clickToMoveEnabled, setClickToMoveEnabled] = useState(true);
   const [handoffDraftRoomId, setHandoffDraftRoomId] = useState<string | null>(null);
   const [handoffFormToken, setHandoffFormToken] = useState(0);
@@ -57,10 +57,11 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const handleRoomClick = (room: RoomDTO) => {
     setSelectedRoomId(room.id);
     setSideTab('room');
+    setMobileSheetOpen(true);
 
     // Regra rígida do PRD: movimentação em 1 clique para spawnOffset livre
     if (clickToMoveEnabled && ops.activeUser && ops.activeUser.currentRoomId !== room.id) {
-      void ops.moveActiveUserToRoom(room.id, room.code);
+      void ops.moveActiveUserToRoom(room.id, formatCompactRoomLabel(room));
     }
   };
 
@@ -71,22 +72,27 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
     }
     setSelectedRoomId(roomId);
     setSideTab('room');
-    setMobileView('map');
+    setMobileSheetOpen(false);
   };
 
   const handleOpenNewHandoffForRoom = (roomId: string) => {
     setHandoffDraftRoomId(roomId);
     setHandoffFormToken((n) => n + 1);
     setSideTab('handoffs');
-    setMobileView('handoffs');
+    setMobileSheetOpen(true);
+  };
+
+  const openMobileTab = (tab: SideTab) => {
+    setSideTab(tab);
+    setMobileSheetOpen(true);
   };
 
   if (ops.loading && !ops.state) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-300">
+      <div className="flex min-h-screen items-center justify-center bg-ink-950 p-6 text-slate-300">
         <div className="text-center">
-          <div className="mx-auto mb-3 h-9 w-9 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
-          <p className="text-sm font-semibold">Conectando ao CampusOps…</p>
+          <div className="mx-auto mb-3 h-9 w-9 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+          <p className="font-display text-sm font-bold">Conectando ao CampusOps…</p>
         </div>
       </div>
     );
@@ -94,15 +100,15 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
 
   if (ops.error && !ops.state) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6">
-        <div className="max-w-md rounded-2xl border border-red-500/40 bg-slate-900 p-6 text-center">
-          <XCircle className="mx-auto mb-2 h-10 w-10 text-red-400" />
-          <h2 className="text-base font-bold text-white">Falha ao conectar na API</h2>
+      <div className="flex min-h-screen items-center justify-center bg-ink-950 p-6">
+        <div className="panel-surface max-w-md border-alert p-6 text-center">
+          <XCircle className="mx-auto mb-2 h-10 w-10 text-alert" />
+          <h2 className="font-display text-base font-bold text-white">Falha ao conectar na API</h2>
           <p className="mt-1 text-xs text-slate-400">{ops.error}</p>
           <button
             type="button"
             onClick={() => void ops.refreshState(false)}
-            className="mt-4 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500"
+            className="btn-hard mt-4 border-2 border-accent bg-accent px-4 py-2 text-xs font-bold text-ink-950 hover:bg-accent-strong"
           >
             Tentar novamente
           </button>
@@ -113,8 +119,61 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
 
   const state = ops.state!;
 
+  const sidePanelContent = (
+    <div className="min-h-0 flex-1 overflow-hidden">
+      {sideTab === 'room' && (
+        <RoomDetailDrawer
+          room={selectedRoomContext?.room ?? null}
+          floorName={selectedRoomContext?.floorName ?? null}
+          activeUser={ops.activeUser}
+          handoffs={state.handoffs}
+          schedules={state.schedules}
+          busyAction={ops.busyAction}
+          onClose={() => {
+            setSelectedRoomId(null);
+            setMobileSheetOpen(false);
+          }}
+          onMoveHere={(room) =>
+            void ops.moveActiveUserToRoom(room.id, formatCompactRoomLabel(room))
+          }
+          onOpenNewHandoff={handleOpenNewHandoffForRoom}
+          onAssumeHandoff={(id) => void ops.assumeHandoff(id)}
+          onResolveHandoff={(id) => void ops.resolveHandoff(id)}
+          onAssumeSchedule={(id) => void ops.assumeSchedule(id, true)}
+          onCompleteSchedule={(id) => void ops.completeSchedule(id)}
+        />
+      )}
+
+      {sideTab === 'handoffs' && (
+        <HandoffBoard
+          floors={state.floors}
+          handoffs={state.handoffs}
+          initialRoomId={handoffDraftRoomId ?? selectedRoomId ?? ops.activeUser?.currentRoomId}
+          forceOpenFormToken={handoffFormToken}
+          busyAction={ops.busyAction}
+          onCreateHandoff={ops.submitHandoff}
+          onAssumeHandoff={(id) => void ops.assumeHandoff(id)}
+          onResolveHandoff={(id) => void ops.resolveHandoff(id)}
+          onFocusRoom={handleFocusRoom}
+        />
+      )}
+
+      {sideTab === 'schedules' && (
+        <ScheduleTimeline
+          floors={state.floors}
+          schedules={state.schedules}
+          busyAction={ops.busyAction}
+          onAssumeSchedule={(id) => void ops.assumeSchedule(id, true)}
+          onCompleteSchedule={(id) => void ops.completeSchedule(id)}
+          onSyncSchedules={() => void ops.syncSchedulesNow()}
+          onFocusRoom={handleFocusRoom}
+        />
+      )}
+    </div>
+  );
+
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
+    <div className="flex min-h-screen flex-col bg-ink-950 pb-[112px] text-slate-100 lg:pb-0">
       <TopBar
         users={state.users}
         activeUser={ops.activeUser}
@@ -126,72 +185,25 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
       />
 
       <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
-        {/* Pilar 2: Controle de Status Rápido (Mobile-First) */}
-        <QuickStatusPanel
-          activeUser={ops.activeUser}
-          busy={ops.busyAction === 'status'}
-          onUpdateStatus={(payload) => void ops.updateActiveUserStatus(payload)}
-        />
-
-        {/* Navegação de abas no Mobile */}
-        <div className="grid grid-cols-4 gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 p-1 lg:hidden">
-          {(
-            [
-              { key: 'map', label: 'Mapa', icon: MapIcon, badge: 0 },
-              {
-                key: 'room',
-                label: selectedRoomContext?.room.code ?? 'Sala',
-                icon: DoorOpen,
-                badge: 0,
-              },
-              { key: 'handoffs', label: 'Turno', icon: AlertTriangle, badge: openHandoffCount },
-              { key: 'schedules', label: 'Agenda', icon: CalendarClock, badge: pendingPrepCount },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = mobileView === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setMobileView(tab.key);
-                  if (tab.key !== 'map') setSideTab(tab.key);
-                }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
-                  active
-                    ? 'bg-sky-600 text-white shadow'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span className="max-w-full truncate">{tab.label}</span>
-                {tab.badge > 0 && (
-                  <span
-                    className={`absolute top-1 right-1.5 rounded-full px-1.5 text-[10px] font-bold ${
-                      tab.key === 'handoffs'
-                        ? 'bg-red-500 text-white'
-                        : 'bg-amber-400 text-slate-950'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        {/* Desktop: painel de status acima do mapa */}
+        <div className="hidden lg:block">
+          <QuickStatusPanel
+            variant="desktop"
+            activeUser={ops.activeUser}
+            busy={ops.busyAction === 'status'}
+            onUpdateStatus={(payload, toastText) =>
+              void ops.updateActiveUserStatus(payload, toastText)
+            }
+          />
         </div>
 
-        {/* Workspace principal: Mapa Isométrico + Painel Operacional */}
+        {/* Workspace principal: Mapa Isométrico + Painel Lateral (desktop) */}
         <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Coluna do Mapa Isométrico (Pilar 1) */}
-          <section
-            className={`flex flex-col gap-3 lg:col-span-7 xl:col-span-8 ${
-              mobileView === 'map' ? 'flex' : 'hidden lg:flex'
-            }`}
-          >
+          {/* Coluna do Mapa Isométrico — <=45vh no celular */}
+          <section className="flex flex-col gap-2.5 lg:col-span-7 xl:col-span-8">
             <FloorTabs
               floors={state.floors}
+              handoffs={state.handoffs}
               activeFloorNumber={ops.activeFloorNumber}
               onSelectFloor={(floorNum) => {
                 ops.setActiveFloorNumber(floorNum);
@@ -199,7 +211,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
               }}
             />
 
-            <div className="h-[440px] w-full sm:h-[520px] lg:h-[calc(100vh-310px)] lg:min-h-[480px]">
+            <div className="h-[42vh] max-h-[45vh] min-h-[250px] w-full lg:h-[calc(100vh-305px)] lg:max-h-none lg:min-h-[480px]">
               <IsometricFloorMap
                 floor={ops.activeFloor}
                 handoffs={state.handoffs}
@@ -211,44 +223,99 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
                 onRoomClick={handleRoomClick}
               />
             </div>
+
+            {/* Mobile: gatilhos rápidos do bottom sheet (Sala / Turno / Agenda) */}
+            <div className="grid grid-cols-3 gap-2 lg:hidden">
+              <button
+                type="button"
+                onClick={() => openMobileTab('room')}
+                className={`btn-hard flex items-center justify-center gap-1.5 border-2 px-2 py-2.5 text-xs font-bold ${
+                  mobileSheetOpen && sideTab === 'room'
+                    ? 'border-accent bg-ink-800 text-white'
+                    : 'border-line bg-ink-900 text-slate-200'
+                }`}
+              >
+                <DoorOpen className="h-4 w-4 text-accent" />
+                <span className="truncate">
+                  {selectedRoomContext
+                    ? formatCompactRoomLabel(selectedRoomContext.room)
+                    : 'Sala'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openMobileTab('handoffs')}
+                className={`btn-hard flex items-center justify-center gap-1.5 border-2 px-2 py-2.5 text-xs font-bold ${
+                  mobileSheetOpen && sideTab === 'handoffs'
+                    ? 'border-accent bg-ink-800 text-white'
+                    : openHandoffCount > 0
+                      ? 'border-alert/70 bg-ink-900 text-white'
+                      : 'border-line bg-ink-900 text-slate-200'
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4 text-alert" />
+                <span>Turno</span>
+                {openHandoffCount > 0 && (
+                  <span className="font-mono-num rounded-[2px] bg-alert px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+                    {openHandoffCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openMobileTab('schedules')}
+                className={`btn-hard flex items-center justify-center gap-1.5 border-2 px-2 py-2.5 text-xs font-bold ${
+                  mobileSheetOpen && sideTab === 'schedules'
+                    ? 'border-accent bg-ink-800 text-white'
+                    : 'border-line bg-ink-900 text-slate-200'
+                }`}
+              >
+                <CalendarClock className="h-4 w-4 text-warn" />
+                <span>Agenda</span>
+                {pendingPrepCount > 0 && (
+                  <span className="font-mono-num rounded-[2px] bg-warn px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+                    {pendingPrepCount}
+                  </span>
+                )}
+              </button>
+            </div>
           </section>
 
-          {/* Coluna Lateral: Sala / Passagem de Turno / Agendamentos */}
-          <aside
-            className={`flex flex-col rounded-2xl border border-slate-800/90 bg-slate-900/75 p-3.5 shadow-xl lg:col-span-5 lg:h-[calc(100vh-252px)] lg:min-h-[540px] xl:col-span-4 ${
-              mobileView !== 'map' ? 'flex' : 'hidden lg:flex'
-            }`}
-          >
-            {/* Abas desktop */}
-            <div className="mb-3 hidden grid-cols-3 gap-1.5 rounded-xl bg-slate-950/80 p-1 lg:grid">
+          {/* Coluna Lateral Desktop */}
+          <aside className="panel-surface hidden flex-col p-3.5 lg:col-span-5 lg:flex lg:h-[calc(100vh-248px)] lg:min-h-[530px] xl:col-span-4">
+            <div className="mb-3 grid grid-cols-3 gap-1.5 rounded-[3px] border-2 border-line bg-ink-950 p-1">
               <button
                 type="button"
                 onClick={() => setSideTab('room')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                className={`flex items-center justify-center gap-1.5 rounded-[2px] px-2.5 py-2 text-xs font-bold transition ${
                   sideTab === 'room'
-                    ? 'bg-slate-800 text-white shadow'
+                    ? 'bg-ink-800 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <DoorOpen className="h-3.5 w-3.5 text-sky-400" />
+                <DoorOpen className="h-3.5 w-3.5 text-accent" />
                 <span className="truncate">
-                  {selectedRoomContext ? selectedRoomContext.room.code : 'Sala'}
+                  {selectedRoomContext
+                    ? formatCompactRoomLabel(selectedRoomContext.room)
+                    : 'Sala'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setSideTab('handoffs')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                className={`flex items-center justify-center gap-1.5 rounded-[2px] px-2.5 py-2 text-xs font-bold transition ${
                   sideTab === 'handoffs'
-                    ? 'bg-slate-800 text-white shadow'
+                    ? 'bg-ink-800 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
+                <AlertTriangle className="h-3.5 w-3.5 text-alert" />
                 <span>Turno</span>
                 {openHandoffCount > 0 && (
-                  <span className="rounded-full bg-red-500/25 px-1.5 py-0.2 text-[10px] font-bold text-red-300">
+                  <span className="font-mono-num rounded-[2px] bg-alert px-1.5 py-0.2 text-[10px] font-bold text-ink-950">
                     {openHandoffCount}
                   </span>
                 )}
@@ -257,70 +324,102 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
               <button
                 type="button"
                 onClick={() => setSideTab('schedules')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                className={`flex items-center justify-center gap-1.5 rounded-[2px] px-2.5 py-2 text-xs font-bold transition ${
                   sideTab === 'schedules'
-                    ? 'bg-slate-800 text-white shadow'
+                    ? 'bg-ink-800 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <CalendarClock className="h-3.5 w-3.5 text-amber-400" />
+                <CalendarClock className="h-3.5 w-3.5 text-warn" />
                 <span>Agenda</span>
                 {pendingPrepCount > 0 && (
-                  <span className="rounded-full bg-amber-500/25 px-1.5 py-0.2 text-[10px] font-bold text-amber-300">
+                  <span className="font-mono-num rounded-[2px] bg-warn px-1.5 py-0.2 text-[10px] font-bold text-ink-950">
                     {pendingPrepCount}
                   </span>
                 )}
               </button>
             </div>
 
-            <div className="min-h-0 flex-1">
-              {sideTab === 'room' && (
-                <RoomDetailDrawer
-                  room={selectedRoomContext?.room ?? null}
-                  floorName={selectedRoomContext?.floorName ?? null}
-                  activeUser={ops.activeUser}
-                  handoffs={state.handoffs}
-                  schedules={state.schedules}
-                  busyAction={ops.busyAction}
-                  onClose={() => setSelectedRoomId(null)}
-                  onMoveHere={(room) => void ops.moveActiveUserToRoom(room.id, room.code)}
-                  onOpenNewHandoff={handleOpenNewHandoffForRoom}
-                  onAssumeHandoff={(id) => void ops.assumeHandoff(id)}
-                  onResolveHandoff={(id) => void ops.resolveHandoff(id)}
-                  onAssumeSchedule={(id) => void ops.assumeSchedule(id, true)}
-                  onCompleteSchedule={(id) => void ops.completeSchedule(id)}
-                />
-              )}
-
-              {sideTab === 'handoffs' && (
-                <HandoffBoard
-                  floors={state.floors}
-                  handoffs={state.handoffs}
-                  initialRoomId={handoffDraftRoomId ?? selectedRoomId}
-                  forceOpenFormToken={handoffFormToken}
-                  busyAction={ops.busyAction}
-                  onCreateHandoff={ops.submitHandoff}
-                  onAssumeHandoff={(id) => void ops.assumeHandoff(id)}
-                  onResolveHandoff={(id) => void ops.resolveHandoff(id)}
-                  onFocusRoom={handleFocusRoom}
-                />
-              )}
-
-              {sideTab === 'schedules' && (
-                <ScheduleTimeline
-                  floors={state.floors}
-                  schedules={state.schedules}
-                  busyAction={ops.busyAction}
-                  onAssumeSchedule={(id) => void ops.assumeSchedule(id, true)}
-                  onCompleteSchedule={(id) => void ops.completeSchedule(id)}
-                  onSyncSchedules={() => void ops.syncSchedulesNow()}
-                  onFocusRoom={handleFocusRoom}
-                />
-              )}
-            </div>
+            {sidePanelContent}
           </aside>
         </div>
       </main>
+
+      {/* Mobile: Bottom Sheet para Sala (ficha técnica + defeitos) / Turno / Agenda */}
+      {mobileSheetOpen && (
+        <div
+          className="fixed inset-x-0 top-0 bottom-[96px] z-30 flex flex-col justify-end bg-black/65 lg:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileSheetOpen(false);
+          }}
+        >
+          <div className="panel-surface flex max-h-[78vh] flex-col overflow-hidden rounded-b-none border-b-0 p-3">
+            {/* Cabeçalho do bottom sheet com abas */}
+            <div className="mb-2.5 flex items-center justify-between gap-2 border-b-2 border-line pb-2">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    {
+                      key: 'room',
+                      label: selectedRoomContext
+                        ? formatCompactRoomLabel(selectedRoomContext.room)
+                        : 'Sala',
+                      badge: 0,
+                    },
+                    { key: 'handoffs', label: 'Turno', badge: openHandoffCount },
+                    { key: 'schedules', label: 'Agenda', badge: pendingPrepCount },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setSideTab(tab.key)}
+                    className={`inline-flex items-center gap-1 rounded-[3px] border-2 px-2.5 py-1 text-xs font-bold ${
+                      sideTab === tab.key
+                        ? 'border-accent bg-ink-800 text-white'
+                        : 'border-line bg-ink-950 text-slate-400'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.badge > 0 && (
+                      <span
+                        className={`font-mono-num rounded-[2px] px-1 text-[10px] font-bold text-ink-950 ${
+                          tab.key === 'handoffs' ? 'bg-alert' : 'bg-warn'
+                        }`}
+                      >
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                className="rounded-[3px] border-2 border-line bg-ink-800 p-1 text-slate-300"
+                title="Fechar painel"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {sidePanelContent}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile: Barra de status fixa na zona do polegar */}
+      <div className="lg:hidden">
+        <QuickStatusPanel
+          variant="mobile-thumb"
+          activeUser={ops.activeUser}
+          busy={ops.busyAction === 'status'}
+          onUpdateStatus={(payload, toastText) =>
+            void ops.updateActiveUserStatus(payload, toastText)
+          }
+        />
+      </div>
 
       {/* Modal "Meu Avatar" (Customização Habbo Lite) */}
       <AvatarCustomizerModal
@@ -333,7 +432,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
 
       {/* Toast flutuante com ação Desfazer */}
       {ops.toast && (
-        <div className="fixed right-4 bottom-24 z-50 lg:bottom-4">
+        <div className="fixed right-3 bottom-[106px] z-50 lg:right-4 lg:bottom-4">
           <div
             className={`panel-surface flex items-center gap-3 px-4 py-2.5 text-xs font-semibold ${
               ops.toast.tone === 'error'

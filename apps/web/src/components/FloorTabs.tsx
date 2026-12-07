@@ -1,8 +1,9 @@
-import { AlertTriangle, Building2, Users } from 'lucide-react';
-import type { FloorWithRoomsDTO } from '@campusops/shared';
+import { Users } from 'lucide-react';
+import type { FloorWithRoomsDTO, ShiftHandoffDTO } from '@campusops/shared';
 
 interface FloorTabsProps {
   floors: FloorWithRoomsDTO[];
+  handoffs: ShiftHandoffDTO[];
   activeFloorNumber: number;
   onSelectFloor: (floorNumber: number) => void;
   compact?: boolean;
@@ -10,63 +11,69 @@ interface FloorTabsProps {
 
 export function FloorTabs({
   floors,
+  handoffs,
   activeFloorNumber,
   onSelectFloor,
   compact = false,
 }: FloorTabsProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex items-center gap-2">
       {floors.map((floor) => {
         const isActive = floor.number === activeFloorNumber;
+        const roomIds = new Set(floor.rooms.map((r) => r.id));
         const totalInFloor = floor.rooms.reduce((sum, r) => sum + (r.users?.length ?? 0), 0);
-        const alertsInFloor = floor.rooms.reduce(
-          (sum, r) => sum + (r.openHandoffsCount ?? 0),
-          0,
-        );
+        const openAlertsInFloor = handoffs.filter(
+          (h) => h.status === 'OPEN' && roomIds.has(h.roomId),
+        ).length;
 
         return (
           <button
             key={floor.id}
             type="button"
             onClick={() => onSelectFloor(floor.number)}
-            className={`group flex flex-1 items-center justify-between gap-2 rounded-xl border transition sm:flex-initial ${
-              compact ? 'px-3 py-1.5 text-xs' : 'px-3.5 py-2.5 text-sm'
+            className={`btn-hard relative flex flex-1 items-center justify-between gap-2 border-2 transition sm:flex-initial ${
+              compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-xs sm:text-sm'
             } ${
               isActive
-                ? 'border-sky-500/80 bg-sky-500/15 text-white shadow-md shadow-sky-950/40'
-                : 'border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80'
+                ? 'border-accent bg-ink-800 text-white'
+                : openAlertsInFloor > 0
+                  ? 'border-alert/70 bg-ink-900 text-slate-100 hover:border-alert'
+                  : 'border-line bg-ink-900 text-slate-300 hover:border-slate-500'
             }`}
           >
-            <span className="flex items-center gap-2 font-semibold">
-              <Building2
-                className={`h-4 w-4 ${isActive ? 'text-sky-400' : 'text-slate-500 group-hover:text-slate-300'}`}
-              />
+            <span className="font-display flex items-center gap-1.5 font-bold">
+              {openAlertsInFloor > 0 && (
+                <span
+                  className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-alert"
+                  aria-label="Andar com alerta aberto"
+                />
+              )}
               <span>{floor.name}</span>
             </span>
 
-            <span className="flex items-center gap-1.5">
-              <span
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-bold ${
-                  totalInFloor > 0
-                    ? 'bg-blue-500/20 text-blue-300'
-                    : 'bg-slate-800 text-slate-500'
-                }`}
-                title={`${totalInFloor} técnico(s) neste andar (${floor.activeTechniciansCount} ativo(s))`}
-              >
-                <Users className="h-3 w-3" />
-                {totalInFloor}
-              </span>
+            {/* Contadores zerados são ocultados */}
+            {(totalInFloor > 0 || openAlertsInFloor > 0) && (
+              <span className="flex items-center gap-1.5">
+                {totalInFloor > 0 && (
+                  <span
+                    className="font-mono-num inline-flex items-center gap-1 rounded-[2px] border border-onsite/50 bg-ink-950 px-1.5 py-0.5 text-[11px] font-bold text-onsite"
+                    title={`${totalInFloor} técnico(s) neste andar`}
+                  >
+                    <Users className="h-3 w-3" />
+                    {totalInFloor}
+                  </span>
+                )}
 
-              {alertsInFloor > 0 && (
-                <span
-                  className="inline-flex animate-pulse items-center gap-0.5 rounded-lg bg-red-500/20 px-1.5 py-0.5 text-xs font-bold text-red-300"
-                  title={`${alertsInFloor} passagem(ns) de turno aberta(s)`}
-                >
-                  <AlertTriangle className="h-3 w-3" />
-                  {alertsInFloor}
-                </span>
-              )}
-            </span>
+                {openAlertsInFloor > 0 && (
+                  <span
+                    className="font-mono-num inline-flex items-center rounded-[2px] bg-alert px-1.5 py-0.5 text-[11px] font-bold text-ink-950"
+                    title={`${openAlertsInFloor} passagem(ns) aberta(s)`}
+                  >
+                    !{openAlertsInFloor}
+                  </span>
+                )}
+              </span>
+            )}
           </button>
         );
       })}

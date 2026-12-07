@@ -1,6 +1,19 @@
-import { Monitor, Palette, Radio, RefreshCw, UserCheck, WifiOff } from 'lucide-react';
-import { STATUS_METADATA, type UserDTO } from '@campusops/shared';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  Monitor,
+  Palette,
+  Radio,
+  RefreshCw,
+  UserCheck,
+  WifiOff,
+} from 'lucide-react';
+import type { UserDTO } from '@campusops/shared';
 import type { ConnectionStatus } from '../hooks/useCampusOpsState.js';
+import { STATUS_PRESENTATION, formatCompactRoomLabel } from '../lib/statusTokens.js';
+
+const SHOW_USER_SWITCHER =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_USER_SWITCHER === 'true';
 
 interface TopBarProps {
   users: UserDTO[];
@@ -21,95 +34,190 @@ export function TopBar({
   onOpenKiosk,
   onRefresh,
 }: TopBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const isConnected = connectionStatus === 'connected';
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(ev.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const activePres = activeUser ? STATUS_PRESENTATION[activeUser.status] : null;
+
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
-        {/* Identidade & status em tempo real */}
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 shadow-lg shadow-blue-950/50">
-            <Radio className="h-5 w-5 text-white" />
+    <header className="sticky top-0 z-30 border-b-2 border-line bg-ink-950">
+      <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-3 py-2 sm:px-5">
+        {/* Identidade */}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border-2 border-accent bg-ink-900">
+            <Radio className="h-4 w-4 text-accent" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="text-base font-bold tracking-tight text-white sm:text-lg">
+              <h1 className="font-display truncate text-base font-bold tracking-tight text-white sm:text-lg">
                 CampusOps
               </h1>
-              <span className="hidden rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300 sm:inline">
+              <span className="hidden rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-[10px] font-semibold text-accent sm:inline">
                 ApoioLive
               </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-              {isConnected ? (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-                  <span>Tempo real conectado</span>
-                </>
-              ) : (
-                <>
-                  <WifiOff className="h-3 w-3 text-amber-400" />
-                  <span className="text-amber-300">Reconectando WebSocket…</span>
-                </>
-              )}
             </div>
           </div>
         </div>
 
-        {/* Seletor rápido de técnico ativo (localStorage) + ações */}
-        <div className="flex flex-1 items-center justify-end gap-2 sm:flex-initial">
-          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-2.5 py-1.5">
-            <UserCheck className="hidden h-4 w-4 text-sky-400 sm:block" />
-            <span
-              className="h-3 w-3 shrink-0 rounded-full ring-2 ring-slate-700"
-              style={{ backgroundColor: activeUser?.avatarColor ?? '#3B82F6' }}
-            />
-            <label htmlFor="active-tech-select" className="sr-only">
-              Técnico ativo
-            </label>
-            <select
-              id="active-tech-select"
-              value={activeUser?.id ?? ''}
-              onChange={(e) => onSelectUser(e.target.value)}
-              className="max-w-[150px] cursor-pointer bg-transparent text-xs font-semibold text-slate-100 focus:outline-none sm:max-w-[200px] sm:text-sm"
-            >
-              {users.map((user) => (
-                <option key={user.id} value={user.id} className="bg-slate-900 text-slate-100">
-                  {user.name} ({STATUS_METADATA[user.status].shortLabel})
-                </option>
-              ))}
-            </select>
+        {/* Direita: Indicador de conexão + Menu de Perfil */}
+        <div className="flex shrink-0 items-center gap-2">
+          {/* Indicador de conexão (substitui botão refresh solto) */}
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-[3px] border-2 px-2 py-1 text-[11px] font-semibold ${
+              isConnected
+                ? 'border-line bg-ink-900 text-ok'
+                : 'border-warn bg-ink-900 text-warn'
+            }`}
+            title={isConnected ? 'Conectado em tempo real' : 'Reconectando ao servidor…'}
+          >
+            {isConnected ? (
+              <>
+                <span className="h-2 w-2 rounded-full bg-ok" />
+                <span className="hidden sm:inline">Ao vivo</span>
+              </>
+            ) : (
+              <>
+                <WifiOff className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Reconectando</span>
+              </>
+            )}
           </div>
 
-          <button
-            type="button"
-            disabled={!activeUser}
-            onClick={onOpenAvatarModal}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:border-sky-400/70 hover:bg-sky-500/25 hover:text-white disabled:opacity-50"
-            title="Customizar visual do meu avatar"
-          >
-            <Palette className="h-4 w-4" />
-            <span className="hidden sm:inline">Meu Avatar</span>
-          </button>
+          {/* Menu de Perfil (Meu Avatar, Modo Kiosk, Atualizar e seletor dev) */}
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              className="btn-hard inline-flex items-center gap-2 border-2 border-line bg-ink-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:border-accent"
+            >
+              <span
+                className="h-3 w-3 shrink-0 rounded-full border border-white/30"
+                style={{ backgroundColor: activeUser?.avatarColor ?? '#1FB6A6' }}
+              />
+              <span className="max-w-[110px] truncate sm:max-w-[160px]">
+                {activeUser ? activeUser.name.split(' ')[0] : 'Perfil'}
+              </span>
+              {activePres && (
+                <span
+                  className="hidden text-xs font-bold sm:inline"
+                  style={{ color: activePres.colorHex }}
+                >
+                  {activePres.glyph}
+                </span>
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-slate-400 transition ${menuOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
 
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="rounded-xl border border-slate-800 bg-slate-900/90 p-2 text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
-            title="Atualizar estado"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </button>
+            {menuOpen && (
+              <div
+                role="menu"
+                className="panel-surface absolute right-0 mt-2 w-64 overflow-hidden p-2"
+              >
+                {activeUser && (
+                  <div className="mb-2 border-b-2 border-line px-2 pb-2">
+                    <p className="font-display text-sm font-bold text-white">{activeUser.name}</p>
+                    <p className="font-mono-num text-xs text-slate-400">
+                      {activePres?.glyph} {activePres?.shortLabel} ·{' '}
+                      {formatCompactRoomLabel(activeUser.currentRoom)}
+                    </p>
+                  </div>
+                )}
 
-          <button
-            type="button"
-            onClick={onOpenKiosk}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-sky-500/60 hover:bg-sky-600/20 hover:text-sky-200"
-            title="Abrir tela Modo Kiosk para TV 1080p"
-          >
-            <Monitor className="h-4 w-4" />
-            <span className="hidden sm:inline">Modo Kiosk</span>
-          </button>
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!activeUser}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAvatarModal();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[3px] px-2.5 py-2 text-left text-xs font-semibold text-slate-100 transition hover:bg-ink-800 hover:text-accent disabled:opacity-50"
+                  >
+                    <Palette className="h-4 w-4 text-accent" />
+                    Meu Avatar
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenKiosk();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[3px] px-2.5 py-2 text-left text-xs font-semibold text-slate-100 transition hover:bg-ink-800 hover:text-accent"
+                  >
+                    <Monitor className="h-4 w-4 text-slate-300" />
+                    Modo Kiosk (TV)
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRefresh();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[3px] px-2.5 py-2 text-left text-xs font-semibold text-slate-100 transition hover:bg-ink-800 hover:text-accent"
+                  >
+                    <RefreshCw className="h-4 w-4 text-slate-300" />
+                    Atualizar agora
+                  </button>
+                </div>
+
+                {/* Seletor de usuário oculto atrás da flag de dev */}
+                {SHOW_USER_SWITCHER && users.length > 0 && (
+                  <div className="mt-2 border-t-2 border-line pt-2">
+                    <label
+                      htmlFor="dev-tech-select"
+                      className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-400"
+                    >
+                      <UserCheck className="h-3.5 w-3.5 text-accent" />
+                      Trocar técnico (dev)
+                    </label>
+                    <select
+                      id="dev-tech-select"
+                      value={activeUser?.id ?? ''}
+                      onChange={(e) => {
+                        onSelectUser(e.target.value);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full rounded-[3px] border-2 border-line bg-ink-950 px-2 py-1.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
+                    >
+                      {users.map((user) => (
+                        <option key={user.id} value={user.id} className="bg-ink-950 text-white">
+                          {user.name} ({STATUS_PRESENTATION[user.status].shortLabel})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>
