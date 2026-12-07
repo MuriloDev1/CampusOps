@@ -1,62 +1,175 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  Building2,
   CalendarClock,
   CheckCircle2,
-  Clock,
   MapPin,
   Radio,
   Users,
+  Volume2,
+  VolumeX,
   WifiOff,
 } from 'lucide-react';
-import { STATUS_METADATA } from '@campusops/shared';
+import { MiniAvatar } from '../components/MiniAvatar.js';
 import type { useCampusOpsState } from '../hooks/useCampusOpsState.js';
+import {
+  STATUS_PRESENTATION,
+  formatCompactRoomLabel,
+  formatTimeAgoCompact,
+  getHandoffAgeInfo,
+} from '../lib/statusTokens.js';
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
 
-const KIOSK_BG = '#1E242B';
-const AUTO_ROTATE_INTERVAL_MS = 20_000;
-const UPCOMING_WINDOW_MS = 2 * 60 * 60 * 1000; // Próximas 2 horas
+const KIOSK_BG = '#080C14';
+const ROTATE_DURATION_MS = 18_000;
+const UPCOMING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 interface KioskPageProps {
   ops: ReturnType<typeof useCampusOpsState>;
 }
 
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('pt-BR', {
+function formatTimeHHMM(isoOrMs: string | number): string {
+  return new Date(isoOrMs).toLocaleTimeString('pt-BR', {
     hour: '2-digit',
     minute: '2-digit',
   });
 }
 
+function playSoftAlertTone(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // Ignora bloqueio de autoplay do navegador
+  }
+}
+
 export function KioskPage({ ops }: KioskPageProps) {
   const [now, setNow] = useState(() => new Date());
+  const [rotationProgress, setRotationProgress] = useState(0);
+  // Som opcional de novo alerta — desligado por padrão
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const lastPlayedHighlightRef = useRef<string | null>(null);
 
-  // Relógio digital ao vivo (1s) para TV 1080p
+  // Relógio ao vivo (1s)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  // Rotação automática suave entre os andares para visibilidade completa na TV da parede
-  const floorNumbers = useMemo(
-    () => (ops.state?.floors ?? []).map((f) => f.number),
-    [ops.state?.floors],
-  );
-
+  // Toca alerta sonoro suave apenas quando som estiver explicitamente ativado e chegar novo card
   useEffect(() => {
-    if (floorNumbers.length <= 1) return;
-    const timer = window.setInterval(() => {
-      ops.setActiveFloorNumber((current) => {
-        const idx = floorNumbers.indexOf(current);
-        const nextIdx = (idx + 1) % floorNumbers.length;
-        return floorNumbers[nextIdx] ?? floorNumbers[0] ?? 1;
-      });
-    }, AUTO_ROTATE_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [floorNumbers, ops.setActiveFloorNumber]);
+    if (!soundEnabled) return;
+    const entries = Object.entries(ops.recentHandoffHighlights);
+    if (entries.length === 0) return;
+    entries.sort((a, b) => b[1] - a[1]);
+    const latest = entries[0];
+    if (latest && latest[0] !== lastPlayedHighlightRef.current) {
+      lastPlayedHighlightRef.current = latest[0];
+      playSoftAlertTone();
+    }
+  }, [ops.recentHandoffHighlights, soundEnabled]);
 
-  // Próximos preparos das próximas 2 horas (incluindo eventos em andamento)
+  const floors = ops.state?.floors ?? [];
+  const handoffs = ops.state?.handoffs ?? [];
+
+  // Resumo por andar (alertas OPEN e técnicos)
+  const floorSummaries = useMemo(() => {
+    return floors.map((floor) => {
+      const roomIds = new Set(floor.rooms.map((r) => r.id));
+      const openAlerts = handoffs.filter(
+        (h) => h.status === 'OPEN' && roomIds.has(h.roomId),
+      ).length;
+      const techCount = floor.rooms.reduce((sum, r) => sum + (r.users?.length ?? 0), 0);
+      return {
+        floor,
+        openAlerts,
+        techCount,
+      };
+    });
+  }, [floors, handoffs]);
+
+  // Autofoco de andar: com alerta OPEN > com técnicos > rodízio geral
+  const targetFloorPool = useMemo(() => {
+    const withAlert = floorSummaries.filter((f) => f.openAlerts > 0).map((f) => f.floor.number);
+    if (withAlert.length > 0) {
+      return { mode: 'ALERT' as const, numbers: withAlert };
+    }
+    const withTechs = floorSummaries.filter((f) => f.techCount > 0).map((f) => f.floor.number);
+    if (withTechs.length > 0) {
+      return { mode: 'TECH' as const, numbers: withTechs };
+    }
+    return {
+      mode: 'ALL' as const,
+      numbers: floorSummaries.map((f) => f.floor.number),
+    };
+  }, [floorSummaries]);
+
+  const poolKey = `${targetFloorPool.mode}:${targetFloorPool.numbers.join(',')}`;
+
+  // Mantém o andar ativo dentro do pool de autofoco e gerencia a barra de progresso de rodízio
+  useEffect(() => {
+    const nums = targetFloorPool.numbers;
+    if (nums.length === 0) return;
+
+    if (!nums.includes(ops.activeFloorNumber)) {
+      ops.setActiveFloorNumber(nums[0] ?? 1);
+    }
+
+    if (nums.length === 1) {
+      setRotationProgress(100);
+      return;
+    }
+
+    let startedAt = Date.now();
+    setRotationProgress(0);
+
+    const tick = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= ROTATE_DURATION_MS) {
+        startedAt = Date.now();
+        setRotationProgress(0);
+        ops.setActiveFloorNumber((current) => {
+          const idx = nums.indexOf(current);
+          const nextIdx = idx === -1 ? 0 : (idx + 1) % nums.length;
+          return nums[nextIdx] ?? nums[0] ?? 1;
+        });
+      } else {
+        setRotationProgress(Math.min(100, (elapsed / ROTATE_DURATION_MS) * 100));
+      }
+    }, 250);
+
+    return () => window.clearInterval(tick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [poolKey]);
+
+  // Alertas ordenados: OPEN primeiro (mais antigo no topo -> destaca 68h PARADO!), depois IN_PROGRESS
+  const sortedAlerts = useMemo(() => {
+    return [...handoffs].sort((a, b) => {
+      const statusWeight = (s: string) => (s === 'OPEN' ? 0 : 1);
+      const diff = statusWeight(a.status) - statusWeight(b.status);
+      if (diff !== 0) return diff;
+      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    });
+  }, [handoffs]);
+
+  const visibleAlerts = sortedAlerts.slice(0, 3);
+  const overflowAlertsCount = Math.max(0, sortedAlerts.length - visibleAlerts.length);
+
+  // Próximos preparos das próximas 2 horas
   const upcomingSchedules = useMemo(() => {
     const schedules = ops.state?.schedules ?? [];
     const nowMs = now.getTime();
@@ -69,7 +182,6 @@ export function KioskPage({ ops }: KioskPageProps) {
         return endMs >= nowMs && startMs <= horizonMs;
       })
       .sort((a, b) => {
-        // Destaca demandas pendentes de TI primeiro, depois ordem cronológica
         const aPriority = a.requiresTiPrep && a.prepStatus === 'PENDING' ? 0 : 1;
         const bPriority = b.requiresTiPrep && b.prepStatus === 'PENDING' ? 0 : 1;
         if (aPriority !== bPriority) return aPriority - bPriority;
@@ -79,21 +191,21 @@ export function KioskPage({ ops }: KioskPageProps) {
 
   const floorNameById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const floor of ops.state?.floors ?? []) {
+    for (const floor of floors) {
       map.set(floor.id, floor.name);
     }
     return map;
-  }, [ops.state?.floors]);
+  }, [floors]);
 
   if (ops.loading && !ops.state) {
     return (
       <div
-        className="flex h-screen w-screen items-center justify-center text-slate-200"
+        className="flex h-screen w-screen items-center justify-center text-slate-100"
         style={{ backgroundColor: KIOSK_BG }}
       >
         <div className="text-center">
-          <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-4 border-sky-400 border-t-transparent" />
-          <p className="text-xl font-bold">Carregando Painel Kiosk CampusOps…</p>
+          <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-4 border-accent border-t-transparent" />
+          <p className="font-display text-2xl font-bold">Carregando Painel Kiosk…</p>
         </div>
       </div>
     );
@@ -101,121 +213,154 @@ export function KioskPage({ ops }: KioskPageProps) {
 
   const state = ops.state;
   const isConnected = ops.connectionStatus === 'connected';
+  const nowMs = now.getTime();
 
   return (
     <div
-      className="flex h-screen w-screen flex-col overflow-hidden text-slate-100 select-none"
+      className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-slate-100 select-none"
       style={{ backgroundColor: KIOSK_BG }}
     >
-      {/* Cabeçalho TV 1080p (sem botões de edição) */}
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-700/60 bg-[#171C22] px-6 py-3.5">
-        <div className="flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 shadow-lg">
-            <Radio className="h-6 w-6 text-white" />
+      {/* ZONA 1 — Barra superior fina (Logo | Resumo + Rodízio dos 3 andares | Conexão + Relógio sem corte) */}
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b-2 border-line bg-ink-900 px-5 py-2.5">
+        {/* Logo */}
+        <div className="flex min-w-0 shrink-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[3px] border-2 border-accent bg-ink-950">
+            <Radio className="h-5 w-5 text-accent" />
           </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-extrabold tracking-tight text-white">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="font-display text-xl font-bold tracking-tight text-white">
                 CampusOps
               </h1>
-              <span className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-xs font-bold uppercase tracking-widest text-sky-300">
-                ApoioLive · TV Kiosk
+              <span className="rounded-[2px] border border-line bg-ink-950 px-2 py-0.5 text-[11px] font-bold text-accent">
+                KIOSK
               </span>
             </div>
-            <p className="text-xs font-medium text-slate-400">
-              Visibilidade Operacional em Tempo Real — Setor de Apoio Técnico de TI
-            </p>
           </div>
         </div>
 
-        {/* Indicadores de andares (somente leitura) */}
-        <div className="flex items-center gap-2.5">
-          {(state?.floors ?? []).map((floor) => {
+        {/* Indicador de rodízio dos 3 andares com barra de progresso (sem interação) */}
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5 overflow-hidden">
+          {floorSummaries.map(({ floor, openAlerts, techCount }) => {
             const isActive = floor.number === ops.activeFloorNumber;
-            const techCount = floor.rooms.reduce((sum, r) => sum + (r.users?.length ?? 0), 0);
-            const alertCount = floor.rooms.reduce(
-              (sum, r) => sum + (r.openHandoffsCount ?? 0),
-              0,
-            );
+            const inPool = targetFloorPool.numbers.includes(floor.number);
+
             return (
               <div
                 key={floor.id}
-                className={`flex items-center gap-2.5 rounded-xl border px-4 py-2 transition-all ${
+                className={`relative flex min-w-0 flex-col overflow-hidden rounded-[3px] border-2 px-3.5 py-1.5 ${
                   isActive
-                    ? 'border-sky-400/80 bg-sky-500/20 text-white shadow-lg shadow-sky-950/40'
-                    : 'border-slate-700/60 bg-[#222932] text-slate-400'
+                    ? openAlerts > 0
+                      ? 'border-alert bg-ink-800 text-white'
+                      : 'border-accent bg-ink-800 text-white'
+                    : openAlerts > 0
+                      ? 'border-alert/70 bg-ink-950 text-slate-200'
+                      : 'border-line bg-ink-950 text-slate-400'
                 }`}
               >
-                <Building2
-                  className={`h-4 w-4 ${isActive ? 'text-sky-300' : 'text-slate-500'}`}
-                />
-                <span className="text-sm font-bold">{floor.name}</span>
-                <span className="inline-flex items-center gap-1 rounded-md bg-slate-900/70 px-2 py-0.5 text-xs font-bold text-blue-300">
-                  <Users className="h-3.5 w-3.5" />
-                  {techCount}
-                </span>
-                {alertCount > 0 && (
-                  <span className="inline-flex animate-pulse items-center gap-1 rounded-md bg-red-500/25 px-2 py-0.5 text-xs font-bold text-red-300">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    {alertCount}
+                <div className="flex items-center gap-2.5">
+                  <span className="font-display whitespace-nowrap text-base font-bold">
+                    {floor.name}
                   </span>
-                )}
+
+                  {techCount > 0 && (
+                    <span className="font-mono-num inline-flex items-center gap-1 rounded-[2px] border border-onsite/60 bg-ink-900 px-1.5 py-0.5 text-xs font-bold text-onsite">
+                      <Users className="h-3.5 w-3.5" />
+                      {techCount}
+                    </span>
+                  )}
+
+                  {openAlerts > 0 && (
+                    <span className="font-mono-num inline-flex items-center rounded-[2px] bg-alert px-2 py-0.5 text-xs font-bold text-ink-950">
+                      !{openAlerts}
+                    </span>
+                  )}
+                </div>
+
+                {/* Barra de progresso do rodízio (somente no andar ativo) */}
+                <div className="mt-1 h-1 w-full bg-ink-950">
+                  <div
+                    className={`h-full transition-[width] duration-200 ${
+                      openAlerts > 0 ? 'bg-alert' : 'bg-accent'
+                    }`}
+                    style={{
+                      width: isActive
+                        ? `${targetFloorPool.numbers.length > 1 ? rotationProgress : 100}%`
+                        : inPool
+                          ? '0%'
+                          : '0%',
+                    }}
+                  />
+                </div>
               </div>
             );
           })}
         </div>
 
-        {/* Relógio + status WebSocket */}
-        <div className="flex items-center gap-4">
-          <div
-            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold uppercase tracking-wider ${
-              isConnected
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+        {/* Estado de conexão + Som opcional + Relógio grande protegido contra corte */}
+        <div className="flex min-w-0 shrink-0 items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((v) => !v)}
+            className={`rounded-[3px] border-2 p-2 transition ${
+              soundEnabled
+                ? 'border-accent bg-ink-800 text-accent'
+                : 'border-line bg-ink-950 text-slate-500 hover:text-slate-300'
             }`}
+            title={
+              soundEnabled
+                ? 'Som de novos alertas ligado (clique para silenciar)'
+                : 'Som de novos alertas desligado (clique para ativar)'
+            }
           >
-            {isConnected ? (
-              <>
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
-                Ao Vivo
-              </>
-            ) : (
-              <>
-                <WifiOff className="h-4 w-4 animate-pulse" />
-                Reconectando
-              </>
-            )}
-          </div>
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
 
-          <div className="text-right">
-            <div className="flex items-center justify-end gap-1.5 font-mono text-2xl font-extrabold leading-none text-white">
-              <Clock className="h-5 w-5 text-sky-400" />
+          {isConnected ? (
+            <div className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[3px] border-2 border-ok bg-ink-950 px-3 py-1.5 text-xs font-bold text-ok">
+              <span className="h-2.5 w-2.5 rounded-full bg-ok" />
+              AO VIVO
+            </div>
+          ) : (
+            <div className="font-mono-num inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[3px] border-2 border-alert bg-alert px-3 py-1.5 text-xs font-bold text-ink-950">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              SEM CONEXÃO · dados de {formatTimeHHMM(ops.lastSyncedAt)}
+            </div>
+          )}
+
+          {/* Relógio e data com min-w-0, shrink-0 e clamp() para nunca cortar em 1920x1080 ou telas menores */}
+          <div className="min-w-0 shrink-0 border-l-2 border-line pl-3 text-right">
+            <div
+              className="font-mono-num whitespace-nowrap font-bold leading-none text-white"
+              style={{ fontSize: 'clamp(1.35rem, 2.1vw, 2.25rem)' }}
+            >
               {now.toLocaleTimeString('pt-BR', {
                 hour: '2-digit',
                 minute: '2-digit',
-                second: '2-digit',
               })}
             </div>
-            <p className="mt-1 text-xs font-medium capitalize text-slate-400">
+            <p
+              className="mt-0.5 whitespace-nowrap font-medium capitalize text-slate-300"
+              style={{ fontSize: 'clamp(0.75rem, 0.9vw, 0.95rem)' }}
+            >
               {now.toLocaleDateString('pt-BR', {
-                weekday: 'long',
+                weekday: 'short',
                 day: '2-digit',
-                month: 'long',
+                month: 'short',
               })}
             </p>
           </div>
         </div>
       </header>
 
-      {/* Corpo 1080p: Esquerda (Mapa + Equipe) | Direita (Passagem de Turno + Próximas 2h) */}
+      {/* ZONA 2 — Corpo principal: Mapa ~60% (col-span-7) + Coluna de Alertas à direita (col-span-5) */}
       <main className="grid min-h-0 flex-1 grid-cols-12 gap-4 p-4">
-        {/* Coluna Esquerda: Mapa Isométrico + Equipe em Operação */}
-        <section className="col-span-7 flex min-h-0 flex-col gap-4">
-          {/* Mapa Isométrico do Andar Ativo */}
+        {/* Mapa Isométrico (~60% da largura) */}
+        <section className="relative col-span-7 flex min-h-0 flex-col">
           <div className="relative min-h-0 flex-1">
             <IsometricFloorMap
               floor={ops.activeFloor}
-              handoffs={state?.handoffs ?? []}
+              handoffs={handoffs}
               selectedRoomId={null}
               activeUserId={null}
               userUpdatedAt={ops.userUpdatedAt}
@@ -223,162 +368,148 @@ export function KioskPage({ ops }: KioskPageProps) {
               backgroundHex={KIOSK_BG}
             />
             {ops.activeFloor && (
-              <div className="pointer-events-none absolute top-4 left-4 rounded-xl border border-slate-600/60 bg-[#171C22]/90 px-4 py-2 backdrop-blur-md">
-                <p className="text-base font-extrabold text-white">{ops.activeFloor.name}</p>
-                {ops.activeFloor.description && (
-                  <p className="text-xs text-slate-400">{ops.activeFloor.description}</p>
+              <div className="pointer-events-none absolute top-3 left-3 rounded-[3px] border-2 border-line bg-ink-900 px-3.5 py-2">
+                <p className="font-display text-lg font-bold text-white">
+                  {ops.activeFloor.name}
+                </p>
+                <p className="text-xs font-medium text-slate-300">
+                  {targetFloorPool.mode === 'ALERT'
+                    ? 'Foco automático: alerta aberto'
+                    : targetFloorPool.mode === 'TECH'
+                      ? 'Foco automático: equipe em campo'
+                      : 'Rodízio automático de andares'}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Coluna de Alertas à direita (~40% da largura) */}
+        <section className="col-span-5 flex min-h-0 flex-col gap-3">
+          {/* Bloco de Alertas / Passagem de Turno (máx. 3 cards + "+N") */}
+          <div className="panel-surface flex min-h-0 flex-1 flex-col p-4">
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-2 border-b-2 border-line pb-2.5">
+              <h2 className="font-display text-xl font-bold text-white">
+                Alertas de turno
+              </h2>
+
+              <div className="flex items-center gap-2">
+                {overflowAlertsCount > 0 && (
+                  <span className="font-mono-num rounded-[3px] border-2 border-warn bg-ink-950 px-2.5 py-0.5 text-base font-bold text-warn">
+                    +{overflowAlertsCount}
+                  </span>
                 )}
+                <span
+                  className={`font-mono-num rounded-[3px] px-2.5 py-0.5 text-base font-bold ${
+                    sortedAlerts.length > 0
+                      ? 'bg-alert text-ink-950'
+                      : 'bg-ok text-ink-950'
+                  }`}
+                >
+                  {sortedAlerts.length}
+                </span>
+              </div>
+            </div>
+
+            {visibleAlerts.length === 0 ? (
+              <div className="panel-inset flex flex-1 flex-col items-center justify-center p-6 text-center">
+                <CheckCircle2 className="mb-2 h-10 w-10 text-ok" />
+                <p className="font-display text-2xl font-bold text-white">
+                  Sem alertas abertos
+                </p>
+                <p className="mt-1 text-lg text-slate-300">
+                  Todas as passagens de turno foram concluídas
+                </p>
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+                {visibleAlerts.map((card) => {
+                  const isOpen = card.status === 'OPEN';
+                  const age = getHandoffAgeInfo(card.createdAt, nowMs);
+                  const isNewlyArrived = Boolean(ops.recentHandoffHighlights[card.id]);
+
+                  return (
+                    <article
+                      key={card.id}
+                      className={`flex min-h-0 flex-1 flex-col justify-between rounded-[4px] border-2 bg-ink-800 p-4 ${
+                        isOpen ? 'border-alert' : 'border-onsite'
+                      } ${isNewlyArrived ? 'animate-handoff-enter animate-handoff-highlight' : ''}`}
+                    >
+                      {/* Topo: Código da sala >= 40px mono + Tempo aberto em destaque */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-mono-num text-[42px] font-bold leading-none tracking-tight text-white">
+                            {card.room?.code ?? 'SALA'}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span
+                            className={`font-mono-num rounded-[3px] px-3 py-1 text-xl font-bold leading-none ${
+                              age.severity === 'alert'
+                                ? 'bg-alert text-ink-950'
+                                : age.severity === 'warn'
+                                  ? 'bg-warn text-ink-950'
+                                  : 'border-2 border-line bg-ink-950 text-slate-100'
+                            }`}
+                          >
+                            {age.label}
+                            {age.isStalled ? ' · PARADO' : ''}
+                          </span>
+                          <span
+                            className={`text-sm font-bold ${
+                              isOpen ? 'text-alert' : 'text-onsite'
+                            }`}
+                          >
+                            {isOpen
+                              ? '! ABERTO'
+                              : `▲ Com ${card.assignedTo?.name.split(' ')[0] ?? 'TI'}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Texto secundário >= 22px, contraste AA+ */}
+                      <div className="mt-2 min-h-0 overflow-hidden">
+                        <p className="line-clamp-2 text-[22px] font-bold leading-snug text-white">
+                          {card.problem}
+                        </p>
+                        <p className="mt-1 truncate text-[22px] leading-snug text-slate-200">
+                          <span className="font-bold text-accent">Próx.: </span>
+                          {card.nextStep}
+                        </p>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* Lista de Técnicos & Status */}
-          <div className="shrink-0 rounded-2xl border border-slate-700/60 bg-[#252C35] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-slate-200">
-                <Users className="h-4 w-4 text-sky-400" />
-                Equipe de TI em Operação ({state?.users.length ?? 0})
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-              {(state?.users ?? []).map((user) => {
-                const statusMeta = STATUS_METADATA[user.status];
-                const floorLabel = user.currentRoom
-                  ? floorNameById.get(user.currentRoom.floorId)
-                  : null;
-
-                return (
-                  <div
-                    key={user.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-700/60 bg-[#1A2027] p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-slate-700"
-                          style={{ backgroundColor: user.avatarColor }}
-                        />
-                        <span className="truncate text-sm font-bold text-white">
-                          {user.name.split(' ')[0]}
-                        </span>
-                      </div>
-                      <span
-                        className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-extrabold"
-                        style={{
-                          backgroundColor: `${statusMeta.colorHex}25`,
-                          color: statusMeta.colorHex,
-                        }}
-                      >
-                        {statusMeta.shortLabel}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-sky-300">
-                      <MapPin className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">
-                        {user.currentRoom
-                          ? `${user.currentRoom.code}${floorLabel ? ` · ${floorLabel}` : ''}`
-                          : 'Não alocado'}
-                      </span>
-                    </div>
-
-                    <p className="mt-1.5 truncate text-xs text-slate-300">
-                      {user.statusText ? `“${user.statusText}”` : statusMeta.label}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Coluna Direita: Passagem de Turno + Próximos Preparos (2h) */}
-        <section className="col-span-5 grid min-h-0 grid-rows-2 gap-4">
-          {/* Cards Abertos de Passagem de Turno */}
-          <div className="flex min-h-0 flex-col rounded-2xl border border-slate-700/60 bg-[#252C35] p-4">
-            <div className="mb-3 flex shrink-0 items-center justify-between">
-              <h2 className="flex items-center gap-2 text-base font-extrabold uppercase tracking-wider text-white">
-                <AlertTriangle className="h-5 w-5 text-red-400" />
-                Passagem de Turno
-              </h2>
-              <span
-                className={`rounded-lg px-2.5 py-1 text-xs font-extrabold ${
-                  (state?.handoffs.length ?? 0) > 0
-                    ? 'animate-pulse bg-red-500/25 text-red-300'
-                    : 'bg-emerald-500/20 text-emerald-300'
-                }`}
-              >
-                {state?.handoffs.length ?? 0} aberto(s)
+          {/* Próximas 2 Horas — colapsa para uma única linha (~48px) quando vazio */}
+          {upcomingSchedules.length === 0 ? (
+            <div className="panel-surface flex h-12 shrink-0 items-center justify-between px-4">
+              <span className="font-display inline-flex items-center gap-2 text-base font-bold text-slate-300">
+                <CalendarClock className="h-4 w-4 text-slate-400" />
+                Próximas 2h
+              </span>
+              <span className="text-base font-medium text-slate-400">
+                Nenhum preparo previsto
               </span>
             </div>
+          ) : (
+            <div className="panel-surface flex max-h-[34%] shrink-0 flex-col p-3.5">
+              <div className="mb-2 flex shrink-0 items-center justify-between">
+                <h2 className="font-display inline-flex items-center gap-2 text-lg font-bold text-white">
+                  <CalendarClock className="h-5 w-5 text-warn" />
+                  Próximas 2 horas
+                </h2>
+                <span className="font-mono-num rounded-[2px] bg-warn px-2 py-0.5 text-sm font-bold text-ink-950">
+                  {upcomingSchedules.length}
+                </span>
+              </div>
 
-            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
-              {(state?.handoffs.length ?? 0) === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-950/15 p-4 text-center">
-                  <CheckCircle2 className="mb-2 h-8 w-8 text-emerald-400" />
-                  <p className="text-sm font-bold text-emerald-200">
-                    Sem pendências de turno abertas
-                  </p>
-                </div>
-              ) : (
-                state?.handoffs.map((card) => (
-                  <div
-                    key={card.id}
-                    className={`rounded-xl border p-3.5 ${
-                      card.status === 'OPEN'
-                        ? 'border-red-500/55 bg-red-950/25'
-                        : 'border-sky-500/40 bg-[#1A2027]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-lg bg-slate-800 px-2.5 py-0.5 font-mono text-sm font-extrabold text-sky-300">
-                        {card.room?.code ?? 'Sala'}
-                      </span>
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-xs font-extrabold uppercase ${
-                          card.status === 'OPEN'
-                            ? 'bg-red-500/25 text-red-300'
-                            : 'bg-sky-500/25 text-sky-300'
-                        }`}
-                      >
-                        {card.status === 'OPEN'
-                          ? 'Aberto'
-                          : `Com ${card.assignedTo?.name.split(' ')[0] ?? 'TI'}`}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-sm font-bold text-white">{card.problem}</p>
-                    <p className="mt-1 text-xs text-amber-200">
-                      <strong className="text-amber-400">Próximo passo:</strong> {card.nextStep}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Próximos Preparos das Próximas 2 Horas */}
-          <div className="flex min-h-0 flex-col rounded-2xl border border-slate-700/60 bg-[#252C35] p-4">
-            <div className="mb-3 flex shrink-0 items-center justify-between">
-              <h2 className="flex items-center gap-2 text-base font-extrabold uppercase tracking-wider text-white">
-                <CalendarClock className="h-5 w-5 text-amber-400" />
-                Próximas 2 Horas
-              </h2>
-              <span className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-extrabold text-amber-300">
-                {upcomingSchedules.length} evento(s)
-              </span>
-            </div>
-
-            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
-              {upcomingSchedules.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center rounded-xl border border-slate-700/50 bg-[#1A2027] p-4 text-center">
-                  <CalendarClock className="mb-2 h-8 w-8 text-slate-500" />
-                  <p className="text-sm font-semibold text-slate-400">
-                    Nenhum preparo previsto para as próximas 2 horas
-                  </p>
-                </div>
-              ) : (
-                upcomingSchedules.map((ev) => {
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                {upcomingSchedules.slice(0, 3).map((ev) => {
                   const isPending = ev.requiresTiPrep && ev.prepStatus === 'PENDING';
                   const isAssumed = ev.prepStatus === 'ASSUMED';
                   const isDone = ev.prepStatus === 'DONE';
@@ -386,65 +517,112 @@ export function KioskPage({ ops }: KioskPageProps) {
                   return (
                     <div
                       key={ev.id}
-                      className={`rounded-xl border p-3.5 ${
-                        isPending
-                          ? 'border-amber-400/60 bg-amber-950/25'
-                          : 'border-slate-700/60 bg-[#1A2027]'
+                      className={`flex items-center justify-between gap-3 rounded-[3px] border-2 bg-ink-800 px-3 py-2 ${
+                        isPending ? 'border-warn' : 'border-line'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-extrabold text-sky-300">
-                            {formatTime(ev.startsAt)} – {formatTime(ev.endsAt)}
+                          <span className="font-mono-num text-base font-bold text-white">
+                            {formatTimeHHMM(ev.startsAt)}
                           </span>
-                          <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold text-slate-200">
+                          <span className="font-mono-num rounded-[2px] border border-line bg-ink-950 px-2 py-0.5 text-sm font-bold text-accent">
                             {ev.room?.code ?? ev.roomNameRaw}
                           </span>
                         </div>
-
-                        {ev.requiresTiPrep && (
-                          <span
-                            className={`rounded-md px-2 py-0.5 text-xs font-extrabold uppercase ${
-                              isPending
-                                ? 'bg-amber-400 text-slate-950'
-                                : isAssumed
-                                  ? 'bg-sky-500/25 text-sky-300'
-                                  : isDone
-                                    ? 'bg-emerald-500/25 text-emerald-300'
-                                    : 'bg-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isPending
-                              ? 'Preparo Pendente'
-                              : isAssumed
-                                ? `Com ${ev.preparedBy?.name.split(' ')[0] ?? 'TI'}`
-                                : 'Pronto'}
-                          </span>
-                        )}
+                        <p className="mt-0.5 truncate text-lg font-bold text-slate-100">
+                          {ev.title}
+                        </p>
                       </div>
 
-                      <p className="mt-1.5 text-sm font-bold text-white">{ev.title}</p>
-
-                      {ev.matchedKeywords.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {ev.matchedKeywords.map((kw) => (
-                            <span
-                              key={kw}
-                              className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200"
-                            >
-                              #{kw}
-                            </span>
-                          ))}
-                        </div>
+                      {ev.requiresTiPrep && (
+                        <span
+                          className={`shrink-0 rounded-[2px] px-2.5 py-1 text-sm font-bold ${
+                            isPending
+                              ? 'bg-warn text-ink-950'
+                              : isAssumed
+                                ? 'bg-onsite/20 text-onsite'
+                                : isDone
+                                  ? 'bg-ok/20 text-ok'
+                                  : 'bg-ink-950 text-slate-300'
+                          }`}
+                        >
+                          {isPending
+                            ? '◆ Preparo TI'
+                            : isAssumed
+                              ? `▲ ${ev.preparedBy?.name.split(' ')[0] ?? 'TI'}`
+                              : '● Pronto'}
+                        </span>
                       )}
                     </div>
                   );
-                })
-              )}
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </section>
       </main>
+
+      {/* ZONA 3 — Faixa inferior de equipe (avatar customizado, glifo de status, local e atualizado há X) */}
+      <footer className="shrink-0 border-t-2 border-line bg-ink-900 px-4 py-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {(state?.users ?? []).map((user) => {
+            const pres = STATUS_PRESENTATION[user.status];
+            const roomCode = formatCompactRoomLabel(user.currentRoom);
+            const floorName = user.currentRoom
+              ? floorNameById.get(user.currentRoom.floorId)
+              : null;
+            const changedTs = ops.userUpdatedAt[user.id] ?? ops.lastSyncedAt;
+            const updatedLabel = formatTimeAgoCompact(changedTs, nowMs);
+
+            return (
+              <div
+                key={user.id}
+                className="flex min-w-0 items-center gap-3 rounded-[3px] border-2 border-line bg-ink-800 px-3 py-2"
+              >
+                <MiniAvatar
+                  config={user.avatarConfig}
+                  fallbackColor={user.avatarColor}
+                  size={48}
+                  cropHead={true}
+                  title={user.name}
+                />
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display truncate text-lg font-bold text-white">
+                      {user.name.split(' ')[0]}
+                    </span>
+                    <span
+                      className="shrink-0 rounded-[2px] border px-2 py-0.5 text-sm font-bold"
+                      style={{
+                        borderColor: pres.colorHex,
+                        color: pres.colorHex,
+                        backgroundColor: '#080C14',
+                      }}
+                    >
+                      {pres.glyph} {pres.shortLabel}
+                    </span>
+                  </div>
+
+                  <div className="mt-1 flex items-center justify-between gap-2 text-sm">
+                    <span className="font-mono-num inline-flex min-w-0 items-center gap-1 font-bold text-slate-100">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      <span className="truncate">
+                        {roomCode}
+                        {floorName ? ` · ${floorName.replace(' Andar', '')}` : ''}
+                      </span>
+                    </span>
+                    <span className="font-mono-num shrink-0 text-xs text-slate-400">
+                      atualizado {updatedLabel}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </footer>
     </div>
   );
 }
