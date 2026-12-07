@@ -147,6 +147,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
       {sideTab === 'handoffs' && (
         <HandoffBoard
           floors={state.floors}
+          users={state.users}
           handoffs={state.handoffs}
           initialRoomId={handoffDraftRoomId ?? selectedRoomId ?? ops.activeUser?.currentRoomId}
           forceOpenFormToken={handoffFormToken}
