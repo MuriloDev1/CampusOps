@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Armchair,
   CalendarClock,
   CheckCircle2,
   ClipboardPlus,
@@ -15,13 +16,18 @@ import {
 import {
   ROOM_EQUIPMENT_LABELS,
   ROOM_TYPE_LABELS,
-  STATUS_METADATA,
   type RoomDTO,
   type ScheduleEventDTO,
   type ShiftHandoffDTO,
   type UserDTO,
 } from '@campusops/shared';
-import { VISUAL_STATE_COLORS, getRoomVisualState } from '../pixi/iso.js';
+import {
+  STATUS_PRESENTATION,
+  formatCompactRoomLabel,
+  getHandoffAgeInfo,
+  getRoomFurnitureSpec,
+} from '../lib/statusTokens.js';
+import { VISUAL_STATE_COLORS, buildRoomAlertMap, getRoomVisualState } from '../pixi/iso.js';
 
 interface RoomDetailDrawerProps {
   room: RoomDTO | null;
@@ -45,8 +51,8 @@ function formatTime(iso: string): string {
 }
 
 function EquipmentIcon({ equipment }: { equipment: RoomDTO['equipment'] }) {
-  if (equipment === 'TV') return <Tv className="h-4 w-4 text-sky-400" />;
-  if (equipment === 'PROJECTOR') return <Projector className="h-4 w-4 text-amber-400" />;
+  if (equipment === 'TV') return <Tv className="h-4 w-4 text-accent" />;
+  if (equipment === 'PROJECTOR') return <Projector className="h-4 w-4 text-accent" />;
   return <PenTool className="h-4 w-4 text-slate-300" />;
 }
 
@@ -67,266 +73,308 @@ export function RoomDetailDrawer({
 }: RoomDetailDrawerProps) {
   if (!room) {
     return (
-      <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-6 text-center">
-        <MapPin className="mb-2 h-8 w-8 text-slate-600" />
-        <p className="text-sm font-semibold text-slate-300">Nenhuma sala selecionada</p>
-        <p className="mt-1 max-w-[240px] text-xs text-slate-500">
-          Clique em qualquer sala no mapa isométrico para mover em 1 clique e ver equipamentos,
-          técnicos, alertas de turno e agendamentos.
+      <div className="panel-inset flex h-full flex-col items-center justify-center p-6 text-center">
+        <MapPin className="mb-2 h-7 w-7 text-slate-500" />
+        <p className="font-display text-sm font-bold text-slate-200">Nenhuma sala selecionada</p>
+        <p className="mt-1 max-w-[240px] text-xs text-slate-400">
+          Toque em uma sala no mapa para consultar a ficha técnica, técnicos presentes, defeitos
+          abertos e agendamentos do dia.
         </p>
       </div>
     );
   }
 
-  const visualState = getRoomVisualState(room);
+  const alertMap = buildRoomAlertMap(handoffs);
+  const alertMeta = alertMap.get(room.id);
+  const visualState = getRoomVisualState(room, alertMeta);
   const stateMeta = VISUAL_STATE_COLORS[visualState];
+  const furnitureSpec = getRoomFurnitureSpec(room.type, room.isComputerLab);
   const isActiveUserHere = activeUser?.currentRoomId === room.id;
   const roomHandoffs = handoffs.filter((h) => h.roomId === room.id);
   const roomSchedules = schedules.filter((s) => s.roomId === room.id);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-1">
-      {/* Cabeçalho da sala */}
-      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+      {/* Cabeçalho + Ficha Técnica da Sala */}
+      <div className="panel-inset p-3.5">
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-lg bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold text-sky-300">
-                {room.code}
+              <span className="font-mono-num rounded-[3px] border border-line bg-ink-950 px-2 py-0.5 text-sm font-bold text-white">
+                {formatCompactRoomLabel(room)}
               </span>
               <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                className="inline-flex items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[11px] font-bold"
                 style={{
-                  backgroundColor: `${stateMeta.hex}22`,
-                  color: stateMeta.hex,
+                  borderColor: visualState === 'FREE' ? '#2A3A52' : stateMeta.hex,
+                  color: visualState === 'FREE' ? '#94A3B8' : stateMeta.hex,
+                  backgroundColor: '#080C14',
                 }}
               >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    visualState === 'HANDOFF_ALERT' ? 'animate-pulse' : ''
-                  }`}
-                  style={{ backgroundColor: stateMeta.hex }}
-                />
+                <span>
+                  {visualState === 'HANDOFF_ALERT'
+                    ? '!'
+                    : visualState === 'PREP_PENDING'
+                      ? '◆'
+                      : visualState === 'TECH_ACTIVE'
+                        ? '▲'
+                        : '○'}
+                </span>
                 {stateMeta.label}
               </span>
             </div>
-            <h3 className="mt-1.5 text-base font-bold text-white">{room.name}</h3>
+            <h3 className="font-display mt-1.5 text-base font-bold text-white">{room.name}</h3>
             <p className="text-xs text-slate-400">
-              {floorName ?? 'Andar'} · {room.block} · {ROOM_TYPE_LABELS[room.type]}
+              {floorName ?? 'Andar'} · {room.block}
             </p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-800 hover:text-slate-200"
-            title="Fechar detalhes da sala"
+            className="rounded-[3px] border border-line bg-ink-900 p-1 text-slate-400 transition hover:border-slate-400 hover:text-white"
+            title="Fechar sala"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Metadados estruturais */}
+        {/* Ficha Técnica escaneável (4 campos claros) */}
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800/80 bg-slate-900/70 px-2.5 py-2">
-            <EquipmentIcon equipment={room.equipment} />
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">Equipamento</p>
-              <p className="text-xs font-semibold text-slate-200">
-                {ROOM_EQUIPMENT_LABELS[room.equipment]}
-              </p>
-            </div>
+          <div className="rounded-[3px] border border-line bg-ink-900 px-2.5 py-2">
+            <p className="text-[11px] text-slate-400">Tipo de sala</p>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs font-bold text-white">
+              {room.isComputerLab ? (
+                <Monitor className="h-3.5 w-3.5 shrink-0 text-accent" />
+              ) : (
+                <Armchair className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+              )}
+              <span className="truncate">{ROOM_TYPE_LABELS[room.type]}</span>
+            </p>
           </div>
 
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800/80 bg-slate-900/70 px-2.5 py-2">
-            {room.isComputerLab ? (
-              <Monitor className="h-4 w-4 text-indigo-400" />
-            ) : (
-              <Users className="h-4 w-4 text-emerald-400" />
-            )}
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">Capacidade</p>
-              <p className="text-xs font-semibold text-slate-200">
-                {room.capacity} {room.isComputerLab ? 'estações' : 'lugares'}
-              </p>
-            </div>
+          <div className="rounded-[3px] border border-line bg-ink-900 px-2.5 py-2">
+            <p className="text-[11px] text-slate-400">Equipamento</p>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs font-bold text-white">
+              <EquipmentIcon equipment={room.equipment} />
+              <span>{ROOM_EQUIPMENT_LABELS[room.equipment]}</span>
+            </p>
+          </div>
+
+          <div className="rounded-[3px] border border-line bg-ink-900 px-2.5 py-2">
+            <p className="text-[11px] text-slate-400">Mobiliário / bancada</p>
+            <p className="mt-0.5 text-xs font-semibold leading-snug text-slate-100">
+              {furnitureSpec.furnitureLabel}
+            </p>
+          </div>
+
+          <div className="rounded-[3px] border border-line bg-ink-900 px-2.5 py-2">
+            <p className="text-[11px] text-slate-400">Capacidade</p>
+            <p className="font-mono-num mt-0.5 text-sm font-bold text-white">
+              {room.capacity}{' '}
+              <span className="font-sans text-xs font-medium text-slate-300">
+                {furnitureSpec.unitLabel}
+              </span>
+            </p>
           </div>
         </div>
 
-        {/* Ações rápidas da sala */}
-        <div className="mt-3 flex flex-wrap gap-2">
+        {/* Ação de movimentação */}
+        <div className="mt-3 flex gap-2">
           <button
             type="button"
             disabled={isActiveUserHere || busyAction === `move:${room.id}`}
             onClick={() => onMoveHere(room)}
-            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            className={`btn-hard inline-flex flex-1 items-center justify-center gap-1.5 border-2 px-3 py-2 text-xs font-bold transition ${
               isActiveUserHere
-                ? 'cursor-default border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-60'
+                ? 'cursor-default border-ok bg-ink-900 text-ok'
+                : 'border-accent bg-accent text-ink-950 hover:bg-accent-strong disabled:opacity-60'
             }`}
           >
             <MapPin className="h-3.5 w-3.5" />
-            {isActiveUserHere ? 'Você está nesta sala' : 'Mover para cá'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenNewHandoff(room.id)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/20"
-          >
-            <ClipboardPlus className="h-3.5 w-3.5" />
-            Passagem de Turno
+            {isActiveUserHere ? '● Você está aqui' : 'Mover para esta sala'}
           </button>
         </div>
       </div>
 
-      {/* Técnicos presentes no local */}
-      <div>
-        <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          <Users className="h-3.5 w-3.5 text-sky-400" />
-          Técnicos no local ({room.users?.length ?? 0})
+      {/* Defeitos / Pendências da Sala (ShiftHandoff) */}
+      <section>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h4 className="font-display text-sm font-bold text-white">
+            Defeitos e pendências
+            {roomHandoffs.length > 0 && (
+              <span className="font-mono-num ml-1.5 rounded-[2px] bg-alert px-1.5 py-0.5 text-xs text-ink-950">
+                {roomHandoffs.length}
+              </span>
+            )}
+          </h4>
+
+          <button
+            type="button"
+            onClick={() => onOpenNewHandoff(room.id)}
+            className="btn-hard inline-flex items-center gap-1 border-2 border-accent bg-ink-800 px-2.5 py-1 text-xs font-bold text-accent transition hover:bg-accent hover:text-ink-950"
+          >
+            <ClipboardPlus className="h-3.5 w-3.5" />
+            Registrar defeito
+          </button>
+        </div>
+
+        {roomHandoffs.length === 0 ? (
+          <p className="rounded-[3px] border border-line bg-ink-950 px-3 py-2.5 text-xs text-slate-400">
+            Nenhum defeito ou pendência aberta nesta sala.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {roomHandoffs.map((handoff) => {
+              const age = getHandoffAgeInfo(handoff.createdAt);
+              const isOpen = handoff.status === 'OPEN';
+              return (
+                <div
+                  key={handoff.id}
+                  className={`rounded-[3px] border-2 bg-ink-800 p-3 ${
+                    isOpen ? 'border-alert' : 'border-onsite'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-[2px] px-1.5 py-0.5 text-[11px] font-bold ${
+                        isOpen
+                          ? 'bg-alert text-ink-950'
+                          : 'bg-onsite/20 text-onsite'
+                      }`}
+                    >
+                      {isOpen ? '! Aberto' : '▲ Em andamento'}
+                    </span>
+                    <span
+                      className={`font-mono-num rounded-[2px] px-1.5 py-0.5 text-[11px] font-bold ${
+                        age.severity === 'alert'
+                          ? 'bg-alert text-ink-950'
+                          : age.severity === 'warn'
+                            ? 'bg-warn text-ink-950'
+                            : 'bg-ink-900 text-slate-300'
+                      }`}
+                    >
+                      {age.label}
+                      {age.isStalled ? ' · PARADO' : ''}
+                    </span>
+                  </div>
+
+                  <p className="mt-2 text-xs font-bold text-white">{handoff.problem}</p>
+                  <p className="mt-1 text-xs text-slate-200">
+                    <span className="font-semibold text-accent">Próximo passo:</span>{' '}
+                    {handoff.nextStep}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Já testado: {handoff.alreadyTried}
+                  </p>
+
+                  <div className="mt-2.5 flex gap-2">
+                    {isOpen && (
+                      <button
+                        type="button"
+                        disabled={busyAction === `handoff:${handoff.id}`}
+                        onClick={() => onAssumeHandoff(handoff.id)}
+                        className="btn-hard flex-1 border-2 border-accent bg-accent px-2.5 py-1.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
+                      >
+                        Assumir
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyAction === `handoff:${handoff.id}`}
+                      onClick={() => onResolveHandoff(handoff.id)}
+                      className="btn-hard flex-1 border-2 border-line bg-ink-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-ok hover:text-ok disabled:opacity-60"
+                    >
+                      Concluir
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Técnicos no local */}
+      <section>
+        <h4 className="font-display mb-2 text-sm font-bold text-white">
+          Técnicos no local
+          {(room.users?.length ?? 0) > 0 && (
+            <span className="font-mono-num ml-1.5 text-xs text-onsite">
+              ({room.users?.length})
+            </span>
+          )}
         </h4>
         {(room.users?.length ?? 0) === 0 ? (
-          <p className="rounded-xl border border-slate-800/70 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-500">
-            Nenhum técnico atuando nesta sala no momento.
+          <p className="rounded-[3px] border border-line bg-ink-950 px-3 py-2.5 text-xs text-slate-400">
+            Nenhum técnico nesta sala agora.
           </p>
         ) : (
           <div className="space-y-1.5">
             {room.users?.map((tech) => {
-              const statusMeta = STATUS_METADATA[tech.status];
+              const pres = STATUS_PRESENTATION[tech.status];
               return (
                 <div
                   key={tech.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2"
+                  className="flex items-center justify-between gap-2 rounded-[3px] border border-line bg-ink-950 px-3 py-2"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       className="h-3 w-3 shrink-0 rounded-full"
                       style={{ backgroundColor: tech.avatarColor }}
                     />
-                    <div>
-                      <p className="text-xs font-semibold text-white">{tech.name}</p>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-white">{tech.name}</p>
                       {tech.statusText && (
-                        <p className="text-[11px] text-slate-400">“{tech.statusText}”</p>
+                        <p className="truncate text-[11px] text-slate-400">“{tech.statusText}”</p>
                       )}
                     </div>
                   </div>
                   <span
-                    className="shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold"
+                    className="shrink-0 rounded-[2px] border px-2 py-0.5 text-[11px] font-bold"
                     style={{
-                      backgroundColor: `${statusMeta.colorHex}22`,
-                      color: statusMeta.colorHex,
+                      borderColor: pres.colorHex,
+                      color: pres.colorHex,
+                      backgroundColor: '#0E1522',
                     }}
                   >
-                    {statusMeta.shortLabel}
+                    {pres.glyph} {pres.shortLabel}
                   </span>
                 </div>
               );
             })}
           </div>
         )}
-      </div>
-
-      {/* Chamados de Passagem de Turno da sala */}
-      <div>
-        <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
-          Passagem de Turno ({roomHandoffs.length})
-        </h4>
-        {roomHandoffs.length === 0 ? (
-          <p className="rounded-xl border border-slate-800/70 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-500">
-            Nenhum card de turno aberto para esta sala.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {roomHandoffs.map((handoff) => (
-              <div
-                key={handoff.id}
-                className="rounded-xl border border-red-500/35 bg-red-950/20 p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                      handoff.status === 'OPEN'
-                        ? 'bg-red-500/20 text-red-300'
-                        : 'bg-sky-500/20 text-sky-300'
-                    }`}
-                  >
-                    {handoff.status === 'OPEN' ? 'Aberto' : 'Em andamento'}
-                  </span>
-                  {handoff.assignedTo && (
-                    <span className="text-[11px] text-slate-300">
-                      Com {handoff.assignedTo.name.split(' ')[0]}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1.5 text-xs font-semibold text-white">{handoff.problem}</p>
-                <p className="mt-1 text-[11px] text-slate-300">
-                  <span className="font-semibold text-slate-400">Já feito:</span>{' '}
-                  {handoff.alreadyTried}
-                </p>
-                <p className="mt-0.5 text-[11px] text-amber-200/90">
-                  <span className="font-semibold text-amber-400">Próximo passo:</span>{' '}
-                  {handoff.nextStep}
-                </p>
-                <div className="mt-2.5 flex gap-2">
-                  {handoff.status === 'OPEN' && (
-                    <button
-                      type="button"
-                      disabled={busyAction === `handoff:${handoff.id}`}
-                      onClick={() => onAssumeHandoff(handoff.id)}
-                      className="flex-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
-                    >
-                      Assumir
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busyAction === `handoff:${handoff.id}`}
-                    onClick={() => onResolveHandoff(handoff.id)}
-                    className="flex-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-60"
-                  >
-                    Concluir
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      </section>
 
       {/* Agendamentos do dia nesta sala */}
-      <div>
-        <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          <CalendarClock className="h-3.5 w-3.5 text-amber-400" />
-          Agendamentos de Hoje ({roomSchedules.length})
-        </h4>
-        {roomSchedules.length === 0 ? (
-          <p className="rounded-xl border border-slate-800/70 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-500">
-            Sem agendamentos vinculados a esta sala hoje.
-          </p>
-        ) : (
+      {roomSchedules.length > 0 && (
+        <section>
+          <h4 className="font-display mb-2 flex items-center gap-1.5 text-sm font-bold text-white">
+            <CalendarClock className="h-4 w-4 text-warn" />
+            Agenda de hoje ({roomSchedules.length})
+          </h4>
           <div className="space-y-2">
             {roomSchedules.map((ev) => (
               <div
                 key={ev.id}
-                className={`rounded-xl border p-3 ${
+                className={`rounded-[3px] border-2 bg-ink-800 p-3 ${
                   ev.requiresTiPrep && ev.prepStatus === 'PENDING'
-                    ? 'border-amber-500/40 bg-amber-950/20'
-                    : 'border-slate-800 bg-slate-950/50'
+                    ? 'border-warn'
+                    : 'border-line'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-mono font-semibold text-sky-300">
-                    {formatTime(ev.startsAt)} – {formatTime(ev.endsAt)}
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono-num font-bold text-slate-200">
+                    {formatTime(ev.startsAt)}–{formatTime(ev.endsAt)}
                   </span>
                   {ev.requiresTiPrep && (
-                    <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                      Preparo TI
+                    <span className="rounded-[2px] bg-warn px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+                      ◆ Preparo TI
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-xs font-semibold text-white">{ev.title}</p>
+                <p className="mt-1 text-xs font-bold text-white">{ev.title}</p>
                 <p className="mt-0.5 text-[11px] text-slate-400">{ev.description}</p>
 
                 {ev.requiresTiPrep && (
@@ -336,28 +384,28 @@ export function RoomDetailDrawer({
                         type="button"
                         disabled={busyAction === `schedule:${ev.id}`}
                         onClick={() => onAssumeSchedule(ev.id)}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
+                        className="btn-hard inline-flex w-full items-center justify-center gap-1.5 border-2 border-accent bg-accent px-2.5 py-1.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
                       >
                         <Wrench className="h-3.5 w-3.5" />
-                        Assumir Preparo
+                        Assumir preparo
                       </button>
                     ) : ev.prepStatus === 'ASSUMED' ? (
                       <div className="flex w-full items-center justify-between gap-2">
-                        <span className="text-[11px] text-sky-300">
+                        <span className="text-xs text-onsite">
                           Assumido por {ev.preparedBy?.name.split(' ')[0] ?? 'TI'}
                         </span>
                         <button
                           type="button"
                           disabled={busyAction === `schedule:${ev.id}`}
                           onClick={() => onCompleteSchedule(ev.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                          className="inline-flex items-center gap-1 rounded-[3px] border border-ok bg-ink-900 px-2.5 py-1 text-xs font-semibold text-ok hover:bg-ok hover:text-ink-950"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Concluir
                         </button>
                       </div>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-ok">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Preparo concluído
                       </span>
@@ -367,8 +415,8 @@ export function RoomDetailDrawer({
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </section>
+      )}
     </div>
   );
 }

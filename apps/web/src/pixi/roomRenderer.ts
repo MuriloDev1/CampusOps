@@ -1,9 +1,23 @@
 import { Container, Graphics, Polygon, Text } from 'pixi.js';
-import type { RoomDTO, RoomEquipment, RoomType, RoomVisualState } from '@campusops/shared';
-import { VISUAL_STATE_COLORS, getRoomCorners, getRoomVisualState, gridToIso } from './iso.js';
+import type {
+  FloorWithRoomsDTO,
+  RoomDTO,
+  RoomEquipment,
+  RoomType,
+  RoomVisualState,
+} from '@campusops/shared';
+import { getHandoffAgeInfo } from '../lib/statusTokens.js';
+import {
+  VISUAL_STATE_COLORS,
+  getRoomCenterIso,
+  getRoomCorners,
+  getRoomVisualState,
+  gridToIso,
+  type RoomAlertMeta,
+} from './iso.js';
 
-const WALL_HEIGHT = 40;
-const WALL_THICKNESS = 5;
+const WALL_HEIGHT = 38;
+const WALL_THICKNESS = 4;
 
 interface RoomPalette {
   floor: number;
@@ -48,9 +62,14 @@ const ROOM_PALETTES: Record<RoomType, RoomPalette> = {
 export interface RenderedRoomHandle {
   room: RoomDTO;
   visualState: RoomVisualState;
+  alertMeta: RoomAlertMeta;
   container: Container;
   statusOverlay: Graphics;
   hoverOverlay: Graphics;
+  labelContainer: Container;
+  labelCodeOnly: Container;
+  labelDetailed: Container;
+  alertPinContainer: Container | null;
 }
 
 function drawIsoBox(
@@ -71,11 +90,8 @@ function drawIsoBox(
   const topS = { x: s.x, y: s.y - heightPx };
   const topW = { x: w.x, y: w.y - heightPx };
 
-  // Face esquerda (S-W)
   g.poly([w.x, w.y, s.x, s.y, topS.x, topS.y, topW.x, topW.y]).fill({ color: leftColor });
-  // Face direita (E-S)
   g.poly([s.x, s.y, e.x, e.y, topE.x, topE.y, topS.x, topS.y]).fill({ color: rightColor });
-  // Topo
   g.poly([topN.x, topN.y, topE.x, topE.y, topS.x, topS.y, topW.x, topW.y]).fill({
     color: topColor,
   });
@@ -89,74 +105,90 @@ function drawIsoBox(
   }
 }
 
-export function drawFloorPlatform(gridCols: number, gridRows: number): Graphics {
+export function drawFloorPlatform(floor: FloorWithRoomsDTO): Graphics {
   const g = new Graphics();
-  const [n, e, s, w] = getRoomCorners(0, 0, gridCols, gridRows);
-  const slabDepth = 16;
+  g.roundPixels = true;
 
-  // Sombra suave da base do andar
+  let minGx = 0;
+  let maxGx = floor.gridCols;
+  let minGy = 0;
+  let maxGy = floor.gridRows;
+
+  if (floor.rooms.length > 0) {
+    minGx = Math.min(...floor.rooms.map((r) => r.isoX));
+    maxGx = Math.max(...floor.rooms.map((r) => r.isoX + r.isoWidth));
+    minGy = Math.min(...floor.rooms.map((r) => r.isoY));
+    maxGy = Math.max(...floor.rooms.map((r) => r.isoY + r.isoHeight));
+  }
+
+  const cols = maxGx - minGx;
+  const rows = maxGy - minGy;
+  const [n, e, s, w] = getRoomCorners(minGx, minGy, cols, rows);
+  const slabDepth = 14;
+
+  // Sombra dura deslocada da base do andar
   g.poly([
     n.x,
-    n.y + slabDepth + 8,
+    n.y + slabDepth + 6,
     e.x,
-    e.y + slabDepth + 8,
+    e.y + slabDepth + 6,
     s.x,
-    s.y + slabDepth + 8,
+    s.y + slabDepth + 6,
     w.x,
-    w.y + slabDepth + 8,
-  ]).fill({ color: 0x05080f, alpha: 0.45 });
+    w.y + slabDepth + 6,
+  ]).fill({ color: 0x04070d, alpha: 0.65 });
 
   // Laterais 3D do piso do andar
   g.poly([w.x, w.y, s.x, s.y, s.x, s.y + slabDepth, w.x, w.y + slabDepth]).fill({
-    color: 0x131922,
+    color: 0x0e1522,
   });
   g.poly([s.x, s.y, e.x, e.y, e.x, e.y + slabDepth, s.x, s.y + slabDepth]).fill({
-    color: 0x0f141c,
+    color: 0x0a101b,
   });
 
   // Superfície principal do andar (corredor)
   g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
-    .fill({ color: 0x1b232e })
-    .stroke({ width: 1.5, color: 0x334155, alpha: 0.7 });
+    .fill({ color: 0x121b29 })
+    .stroke({ width: 2, color: 0x2a3a52, alpha: 0.9 });
 
-  // Faixa de corredor central (entre y=4 e y=6)
-  const [cn, ce, cs, cw] = getRoomCorners(0, 4, gridCols, 2);
-  g.poly([cn.x, cn.y, ce.x, ce.y, cs.x, cs.y, cw.x, cw.y]).fill({
-    color: 0x222c3a,
-    alpha: 0.75,
-  });
+  // Faixa de corredor central (se existir entre y=4 e y=6)
+  if (minGy <= 4 && maxGy >= 6) {
+    const [cn, ce, cs, cw] = getRoomCorners(minGx, 4, cols, 2);
+    g.poly([cn.x, cn.y, ce.x, ce.y, cs.x, cs.y, cw.x, cw.y]).fill({
+      color: 0x16202f,
+      alpha: 0.85,
+    });
+  }
 
   // Linhas sutis do grid isométrico
-  for (let x = 1; x < gridCols; x++) {
-    const start = gridToIso(x, 0);
-    const end = gridToIso(x, gridRows);
+  for (let x = minGx + 1; x < maxGx; x++) {
+    const start = gridToIso(x, minGy);
+    const end = gridToIso(x, maxGy);
     g.moveTo(start.x, start.y)
       .lineTo(end.x, end.y)
-      .stroke({ width: 0.75, color: 0x334155, alpha: 0.28 });
+      .stroke({ width: 1, color: 0x2a3a52, alpha: 0.25 });
   }
-  for (let y = 1; y < gridRows; y++) {
-    const start = gridToIso(0, y);
-    const end = gridToIso(gridCols, y);
+  for (let y = minGy + 1; y < maxGy; y++) {
+    const start = gridToIso(minGx, y);
+    const end = gridToIso(maxGx, y);
     g.moveTo(start.x, start.y)
       .lineTo(end.x, end.y)
-      .stroke({ width: 0.75, color: 0x334155, alpha: 0.28 });
+      .stroke({ width: 1, color: 0x2a3a52, alpha: 0.25 });
   }
 
   return g;
 }
 
 function drawWallEquipment(g: Graphics, room: RoomDTO, equipment: RoomEquipment): void {
-  // Posicionado na parede traseira Norte-Leste (y = room.isoY)
   const startX = room.isoX + Math.max(0.65, room.isoWidth * 0.22);
   const endX = room.isoX + Math.min(room.isoWidth - 0.65, room.isoWidth * 0.78);
   const p1 = gridToIso(startX, room.isoY + 0.06);
   const p2 = gridToIso(endX, room.isoY + 0.06);
 
   const bottomY = 12;
-  const topY = 33;
+  const topY = 32;
 
   if (equipment === 'TV') {
-    // Moldura preta da TV
     g.poly([
       p1.x,
       p1.y - bottomY,
@@ -167,10 +199,9 @@ function drawWallEquipment(g: Graphics, room: RoomDTO, equipment: RoomEquipment)
       p1.x,
       p1.y - topY,
     ])
-      .fill({ color: 0x090d16 })
+      .fill({ color: 0x080c14 })
       .stroke({ width: 1.5, color: 0x475569 });
 
-    // Tela iluminada da TV
     const padX = (p2.x - p1.x) * 0.08;
     const padY = (p2.y - p1.y) * 0.08;
     g.poly([
@@ -182,12 +213,10 @@ function drawWallEquipment(g: Graphics, room: RoomDTO, equipment: RoomEquipment)
       p2.y - padY - (topY - 2),
       p1.x + padX,
       p1.y + padY - (topY - 2),
-    ]).fill({ color: 0x0ea5e9, alpha: 0.75 });
+    ]).fill({ color: 0x1fb6a6, alpha: 0.75 });
 
-    // LED verde de energia
-    g.circle(p2.x - 4, p2.y - bottomY - 2, 1.8).fill({ color: 0x22c55e });
+    g.circle(p2.x - 4, p2.y - bottomY - 2, 1.6).fill({ color: 0x2ed47a });
   } else if (equipment === 'WHITEBOARD') {
-    // Lousa branca com moldura metálica
     g.poly([
       p1.x,
       p1.y - (bottomY - 1),
@@ -198,22 +227,17 @@ function drawWallEquipment(g: Graphics, room: RoomDTO, equipment: RoomEquipment)
       p1.x,
       p1.y - topY,
     ])
-      .fill({ color: 0xe2e8f0 })
-      .stroke({ width: 1.8, color: 0x94a3b8 });
+      .fill({ color: 0xdbe4f0 })
+      .stroke({ width: 1.6, color: 0x64748b });
 
-    // Traços sutis de pincel na lousa
     const mid1X = p1.x + (p2.x - p1.x) * 0.16;
     const mid1Y = p1.y + (p2.y - p1.y) * 0.16;
     const mid2X = p1.x + (p2.x - p1.x) * 0.7;
     const mid2Y = p1.y + (p2.y - p1.y) * 0.7;
-    g.moveTo(mid1X, mid1Y - 24)
-      .lineTo(mid2X, mid2Y - 24)
-      .stroke({ width: 1.4, color: 0x2563eb, alpha: 0.65 });
-    g.moveTo(mid1X, mid1Y - 18)
-      .lineTo(mid1X + (p2.x - p1.x) * 0.45, mid1Y + (p2.y - p1.y) * 0.45 - 18)
-      .stroke({ width: 1.2, color: 0x0f172a, alpha: 0.45 });
+    g.moveTo(mid1X, mid1Y - 23)
+      .lineTo(mid2X, mid2Y - 23)
+      .stroke({ width: 1.3, color: 0x2a3a52, alpha: 0.7 });
   } else {
-    // Tela de projeção + módulo projetor
     g.poly([
       p1.x,
       p1.y - (bottomY - 2),
@@ -224,33 +248,21 @@ function drawWallEquipment(g: Graphics, room: RoomDTO, equipment: RoomEquipment)
       p1.x,
       p1.y - (topY + 2),
     ])
-      .fill({ color: 0xf8fafc, alpha: 0.94 })
-      .stroke({ width: 1.6, color: 0x334155 });
+      .fill({ color: 0xeff5fc, alpha: 0.92 })
+      .stroke({ width: 1.5, color: 0x2a3a52 });
 
-    // Barra superior retrátil
     g.moveTo(p1.x - 2, p1.y - (topY + 3))
       .lineTo(p2.x + 2, p2.y - (topY + 3))
-      .stroke({ width: 3.2, color: 0x1e293b });
+      .stroke({ width: 3, color: 0x16202f });
 
-    // Cone sutil de projeção no piso frontal
     const projOrigin = gridToIso(
       room.isoX + room.isoWidth * 0.5,
       room.isoY + room.isoHeight * 0.35,
     );
-    g.poly([
-      projOrigin.x,
-      projOrigin.y - 18,
-      p1.x,
-      p1.y - bottomY,
-      p2.x,
-      p2.y - bottomY,
-    ]).fill({ color: 0x38bdf8, alpha: 0.08 });
-
-    // Ícone do projetor suspenso
-    g.roundRect(projOrigin.x - 6, projOrigin.y - 24, 12, 6, 2)
-      .fill({ color: 0xe2e8f0 })
-      .stroke({ width: 1, color: 0x334155 });
-    g.circle(projOrigin.x - 2, projOrigin.y - 21, 1.8).fill({ color: 0x38bdf8 });
+    g.roundRect(projOrigin.x - 6, projOrigin.y - 23, 12, 6, 2)
+      .fill({ color: 0xcbd5e1 })
+      .stroke({ width: 1, color: 0x2a3a52 });
+    g.circle(projOrigin.x - 2, projOrigin.y - 20, 1.6).fill({ color: 0x1fb6a6 });
   }
 }
 
@@ -258,44 +270,36 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
   const { isoX, isoY, isoWidth, isoHeight, type } = room;
 
   if (type === 'COMPUTER_LAB') {
-    // Bancadas de informática com monitores nas bordas laterais e traseira
     const benchCols = Math.max(2, isoWidth - 1);
     for (let i = 0; i < benchCols; i++) {
       const bx = isoX + 0.35 + i * 0.95;
       const by = isoY + 0.3;
-      drawIsoBox(g, bx, by, 0.78, 0.48, 8, 0x334155, 0x1e293b, 0x0f172a, 0x64748b);
-      // Monitor aceso sobre a bancada
-      drawIsoBox(g, bx + 0.16, by + 0.06, 0.42, 0.14, 15, 0x38bdf8, 0x0284c7, 0x0f172a);
+      drawIsoBox(g, bx, by, 0.78, 0.48, 8, 0x2b3a4f, 0x16202f, 0x0e1522, 0x4b6282);
+      drawIsoBox(g, bx + 0.16, by + 0.06, 0.42, 0.14, 15, 0x1fb6a6, 0x12786e, 0x0a101b);
     }
 
-    // Segunda fileira inferior de estações
     const bottomRowY = isoY + isoHeight - 0.85;
     for (let i = 0; i < Math.min(3, benchCols); i++) {
       const bx = isoX + 0.4 + i * 1.15;
-      drawIsoBox(g, bx, bottomRowY, 0.82, 0.45, 8, 0x334155, 0x1e293b, 0x0f172a, 0x64748b);
-      drawIsoBox(g, bx + 0.18, bottomRowY + 0.06, 0.42, 0.14, 14, 0x22d3ee, 0x0284c7, 0x0f172a);
+      drawIsoBox(g, bx, bottomRowY, 0.82, 0.45, 8, 0x2b3a4f, 0x16202f, 0x0e1522, 0x4b6282);
+      drawIsoBox(g, bx + 0.18, bottomRowY + 0.06, 0.42, 0.14, 14, 0x1fb6a6, 0x12786e, 0x0a101b);
     }
     return;
   }
 
   if (type === 'TI_BASE') {
-    // Bancada técnica principal de manutenção
-    drawIsoBox(g, isoX + 0.3, isoY + 0.35, 1.9, 0.55, 10, 0x475569, 0x1e293b, 0x0f172a, 0x94a3b8);
-    // Dois monitores de monitoramento na base
-    drawIsoBox(g, isoX + 0.48, isoY + 0.4, 0.52, 0.16, 18, 0x38bdf8, 0x0369a1, 0x0f172a);
-    drawIsoBox(g, isoX + 1.25, isoY + 0.4, 0.52, 0.16, 18, 0x22c55e, 0x15803d, 0x0f172a);
+    drawIsoBox(g, isoX + 0.3, isoY + 0.35, 1.9, 0.55, 10, 0x364963, 0x16202f, 0x0e1522, 0x64748b);
+    drawIsoBox(g, isoX + 0.48, isoY + 0.4, 0.52, 0.16, 18, 0x1fb6a6, 0x116b62, 0x080c14);
+    drawIsoBox(g, isoX + 1.25, isoY + 0.4, 0.52, 0.16, 18, 0x2ed47a, 0x168049, 0x080c14);
 
-    // Rack de rede/servidores no canto esquerdo
-    drawIsoBox(g, isoX + 0.22, isoY + isoHeight - 1.05, 0.68, 0.68, 26, 0x334155, 0x0f172a, 0x1e293b, 0x64748b);
+    drawIsoBox(g, isoX + 0.22, isoY + isoHeight - 1.05, 0.68, 0.68, 24, 0x2b3a4f, 0x0a101b, 0x16202f, 0x4b6282);
     const rackTop = gridToIso(isoX + 0.55, isoY + isoHeight - 0.72);
-    g.circle(rackTop.x - 4, rackTop.y - 16, 1.8).fill({ color: 0x22c55e });
-    g.circle(rackTop.x + 1, rackTop.y - 13, 1.8).fill({ color: 0x38bdf8 });
-    g.circle(rackTop.x + 6, rackTop.y - 10, 1.8).fill({ color: 0xf59e0b });
+    g.circle(rackTop.x - 4, rackTop.y - 15, 1.6).fill({ color: 0x2ed47a });
+    g.circle(rackTop.x + 1, rackTop.y - 12, 1.6).fill({ color: 0x1fb6a6 });
     return;
   }
 
   if (type === 'AUDITORIUM') {
-    // Palco elevado na frente + caixas de som laterais (tons neutros dessaturados)
     drawIsoBox(
       g,
       isoX + 0.35,
@@ -308,7 +312,6 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
       0x334155,
       0x64748b,
     );
-    // Caixas de som (PA)
     drawIsoBox(g, isoX + 0.25, isoY + 0.22, 0.36, 0.36, 18, 0x1e293b, 0x090d16, 0x111827);
     drawIsoBox(
       g,
@@ -321,7 +324,6 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
       0x090d16,
       0x111827,
     );
-    // Fileiras de poltronas em degraus (slate neutro, sem magenta)
     for (let row = 0; row < 2; row++) {
       const ry = isoY + isoHeight - 1.35 + row * 0.62;
       drawIsoBox(
@@ -339,14 +341,13 @@ function drawRoomFurniture(g: Graphics, room: RoomDTO): void {
     return;
   }
 
-  // CLASSROOM: mesa do professor + carteiras organizadas no fundo
-  drawIsoBox(g, isoX + 0.45, isoY + 0.35, 1.1, 0.45, 9, 0x78716c, 0x44403c, 0x57534e);
-
+  // CLASSROOM: mesa docente + carteiras
+  drawIsoBox(g, isoX + 0.45, isoY + 0.35, 1.1, 0.45, 9, 0x4b5c75, 0x273447, 0x35445c);
   const deskCols = Math.max(2, isoWidth - 1);
   const backY = isoY + isoHeight - 0.85;
   for (let col = 0; col < deskCols; col++) {
     const dx = isoX + 0.4 + col * 0.95;
-    drawIsoBox(g, dx, backY, 0.62, 0.42, 7, 0x94a3b8, 0x475569, 0x64748b);
+    drawIsoBox(g, dx, backY, 0.62, 0.42, 7, 0x647894, 0x334155, 0x475569);
   }
 }
 
@@ -354,36 +355,47 @@ function drawStatusOverlay(
   g: Graphics,
   room: RoomDTO,
   visualState: RoomVisualState,
+  alertMeta: RoomAlertMeta,
   isSelected: boolean,
-  pulseAlpha = 1,
+  pulse01 = 1,
 ): void {
   g.clear();
   const [n, e, s, w] = getRoomCorners(room.isoX, room.isoY, room.isoWidth, room.isoHeight);
-  const style = VISUAL_STATE_COLORS[visualState];
 
-  const baseFillAlpha =
-    visualState === 'HANDOFF_ALERT'
-      ? 0.14 + 0.16 * pulseAlpha
-      : visualState === 'PREP_PENDING'
-        ? 0.14
-        : visualState === 'TECH_ACTIVE'
-          ? 0.12
-          : 0.04;
-
-  const strokeWidth =
-    visualState === 'HANDOFF_ALERT' ? 3 : isSelected ? 2.8 : visualState === 'FREE' ? 1.5 : 2.3;
-  const strokeAlpha =
-    visualState === 'HANDOFF_ALERT' ? 0.55 + 0.45 * pulseAlpha : visualState === 'FREE' ? 0.55 : 0.9;
-
-  g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
-    .fill({ color: style.glow, alpha: baseFillAlpha })
-    .stroke({ width: strokeWidth, color: style.border, alpha: strokeAlpha });
+  if (alertMeta.kind === 'OPEN') {
+    // Passagem ABERTA: anel pulsante no piso (seno suave, sem piscar brusco)
+    const ringAlpha = 0.45 + 0.55 * pulse01;
+    const fillAlpha = 0.08 + 0.14 * pulse01;
+    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
+      .fill({ color: 0xff4d5e, alpha: fillAlpha })
+      .stroke({ width: 3.2, color: 0xff4d5e, alpha: ringAlpha });
+  } else if (alertMeta.kind === 'IN_PROGRESS') {
+    // Passagem EM ANDAMENTO: anel azul fixo (onsite)
+    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
+      .fill({ color: 0x3aa0ff, alpha: 0.11 })
+      .stroke({ width: 2.6, color: 0x3aa0ff, alpha: 0.95 });
+  } else if (visualState === 'PREP_PENDING') {
+    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
+      .fill({ color: 0xffb020, alpha: 0.12 })
+      .stroke({ width: 2.5, color: 0xffb020, alpha: 0.92 });
+  } else if (visualState === 'TECH_ACTIVE') {
+    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
+      .fill({ color: 0x3aa0ff, alpha: 0.09 })
+      .stroke({ width: 2.2, color: 0x3aa0ff, alpha: 0.85 });
+  } else {
+    // Sala livre / sem estado: borda neutra (sem cor saturada)
+    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y]).stroke({
+      width: 1.5,
+      color: 0x2a3a52,
+      alpha: 0.85,
+    });
+  }
 
   if (isSelected) {
     g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y]).stroke({
-      width: 2.5,
-      color: 0xffffff,
-      alpha: 0.85,
+      width: 3,
+      color: 0x1fb6a6,
+      alpha: 1,
     });
   }
 }
@@ -393,40 +405,141 @@ export function updateRoomPulse(
   isSelected: boolean,
   pulseWave01: number,
 ): void {
-  drawStatusOverlay(handle.statusOverlay, handle.room, handle.visualState, isSelected, pulseWave01);
+  drawStatusOverlay(
+    handle.statusOverlay,
+    handle.room,
+    handle.visualState,
+    handle.alertMeta,
+    isSelected,
+    pulseWave01,
+  );
+}
+
+/**
+ * Contra-escala os rótulos de sala e pins pelo zoom da câmera e alterna LOD:
+ * zoom distante = só o código | zoom próximo = código + equipamento/mobiliário
+ */
+export function updateRoomLabelScaleAndLod(
+  handle: RenderedRoomHandle,
+  cameraScale: number,
+): void {
+  const invScale = 1 / Math.max(0.55, Math.min(1.55, cameraScale));
+  handle.labelContainer.scale.set(invScale);
+
+  const isCloseZoom = cameraScale >= 0.85;
+  handle.labelCodeOnly.visible = !isCloseZoom;
+  handle.labelDetailed.visible = isCloseZoom;
+
+  if (handle.alertPinContainer) {
+    handle.alertPinContainer.scale.set(invScale);
+  }
+}
+
+function buildPillLabel(
+  textValue: string,
+  borderColor: number,
+  fontSize: number,
+): Container {
+  const wrapper = new Container();
+  const labelText = new Text({
+    text: textValue,
+    style: {
+      fontFamily: 'JetBrains Mono, monospace',
+      fontSize,
+      fontWeight: '700',
+      fill: 0xf1f5f9,
+      stroke: { color: 0x04070d, width: 3 },
+      letterSpacing: 0.2,
+    },
+  });
+  labelText.anchor.set(0.5, 0.5);
+  labelText.roundPixels = true;
+
+  const pillWidth = Math.max(52, labelText.width + 14);
+  const pillHeight = fontSize + 10;
+
+  const bg = new Graphics();
+  bg.roundRect(-pillWidth / 2, -pillHeight / 2, pillWidth, pillHeight, 3)
+    .fill({ color: 0x080c14, alpha: 0.96 })
+    .stroke({ width: 2, color: borderColor, alpha: 1 });
+
+  wrapper.addChild(bg, labelText);
+  return wrapper;
+}
+
+function buildAlertPin(oldestOpenCreatedAt: string | null): Container {
+  const pin = new Container();
+  const ageInfo = oldestOpenCreatedAt ? getHandoffAgeInfo(oldestOpenCreatedAt) : null;
+  const textStr = ageInfo ? `! ${ageInfo.label}` : '!';
+
+  const txt = new Text({
+    text: textStr,
+    style: {
+      fontFamily: 'JetBrains Mono, monospace',
+      fontSize: 11,
+      fontWeight: '700',
+      fill: 0x080c14,
+    },
+  });
+  txt.anchor.set(0.5, 0.5);
+  txt.roundPixels = true;
+
+  const width = Math.max(28, txt.width + 12);
+  const height = 20;
+
+  const g = new Graphics();
+  // Sombra dura
+  g.roundRect(-width / 2 + 2, -height / 2 + 2, width, height, 3).fill({ color: 0x04070d });
+  // Corpo do pin em alert (#FF4D5E)
+  g.roundRect(-width / 2, -height / 2, width, height, 3)
+    .fill({ color: 0xff4d5e })
+    .stroke({ width: 2, color: 0x080c14 });
+  // Ponteiro inferior
+  g.poly([-4, height / 2 - 1, 4, height / 2 - 1, 0, height / 2 + 5])
+    .fill({ color: 0xff4d5e })
+    .stroke({ width: 1.5, color: 0x080c14 });
+
+  pin.addChild(g, txt);
+  return pin;
 }
 
 export function buildRoomVisual(
   room: RoomDTO,
   options: {
+    alertMeta: RoomAlertMeta;
     isSelected: boolean;
+    hasSelectionOnFloor: boolean;
     readOnly: boolean;
     onSelect: (room: RoomDTO) => void;
   },
 ): RenderedRoomHandle {
   const container = new Container();
   container.label = `room-${room.code}`;
+
+  // Foco + contexto: demais salas a 40% quando há sala selecionada
+  container.alpha =
+    !options.readOnly && options.hasSelectionOnFloor && !options.isSelected ? 0.4 : 1;
+
   const palette = ROOM_PALETTES[room.type];
-  const visualState = getRoomVisualState(room);
+  const visualState = getRoomVisualState(room, options.alertMeta);
   const [n, e, s, w] = getRoomCorners(room.isoX, room.isoY, room.isoWidth, room.isoHeight);
 
-  // 1. Piso e paredes traseiras em cutaway 2.5D
+  // 1. Piso e paredes traseiras 2.5D
   const structure = new Graphics();
+  structure.roundPixels = true;
 
-  // Piso base da sala
   structure
     .poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
     .fill({ color: palette.floor })
-    .stroke({ width: 1, color: 0x475569, alpha: 0.4 });
+    .stroke({ width: 1, color: 0x2a3a52, alpha: 0.65 });
 
-  // Quadriculado interno sutil
   for (let dx = 1; dx < room.isoWidth; dx++) {
     const a = gridToIso(room.isoX + dx, room.isoY);
     const b = gridToIso(room.isoX + dx, room.isoY + room.isoHeight);
     structure
       .moveTo(a.x, a.y)
       .lineTo(b.x, b.y)
-      .stroke({ width: 0.75, color: palette.floorAlt, alpha: 0.8 });
+      .stroke({ width: 0.75, color: palette.floorAlt, alpha: 0.85 });
   }
   for (let dy = 1; dy < room.isoHeight; dy++) {
     const a = gridToIso(room.isoX, room.isoY + dy);
@@ -434,22 +547,19 @@ export function buildRoomVisual(
     structure
       .moveTo(a.x, a.y)
       .lineTo(b.x, b.y)
-      .stroke({ width: 0.75, color: palette.floorAlt, alpha: 0.8 });
+      .stroke({ width: 0.75, color: palette.floorAlt, alpha: 0.85 });
   }
 
-  // Parede traseira esquerda (Norte -> Oeste)
   structure
     .poly([w.x, w.y, n.x, n.y, n.x, n.y - WALL_HEIGHT, w.x, w.y - WALL_HEIGHT])
     .fill({ color: palette.wallLeft })
-    .stroke({ width: 1, color: 0x0f172a, alpha: 0.65 });
+    .stroke({ width: 1, color: 0x080c14, alpha: 0.85 });
 
-  // Parede traseira direita (Norte -> Leste)
   structure
     .poly([n.x, n.y, e.x, e.y, e.x, e.y - WALL_HEIGHT, n.x, n.y - WALL_HEIGHT])
     .fill({ color: palette.wallRight })
-    .stroke({ width: 1, color: 0x0f172a, alpha: 0.65 });
+    .stroke({ width: 1, color: 0x080c14, alpha: 0.85 });
 
-  // Friso superior colorido das paredes (identificação do tipo de sala)
   structure
     .poly([
       w.x,
@@ -461,7 +571,7 @@ export function buildRoomVisual(
       w.x,
       w.y - WALL_HEIGHT - WALL_THICKNESS,
     ])
-    .fill({ color: palette.wallTop, alpha: 0.85 });
+    .fill({ color: palette.wallTop, alpha: 0.9 });
 
   structure
     .poly([
@@ -474,71 +584,69 @@ export function buildRoomVisual(
       n.x,
       n.y - WALL_HEIGHT - WALL_THICKNESS,
     ])
-    .fill({ color: palette.wallTop, alpha: 0.65 });
+    .fill({ color: palette.wallTop, alpha: 0.7 });
 
-  // Equipamento na parede (TV, Lousa ou Projetor)
   drawWallEquipment(structure, room, room.equipment);
-
-  // Mobiliário procedural conforme RoomType
   drawRoomFurniture(structure, room);
-
   container.addChild(structure);
 
-  // 2. Overlay de estado dinâmico (Livre, Preparo TI, Técnico no local, Alerta pulsante)
+  // 2. Overlay de estado dinâmico
   const statusOverlay = new Graphics();
-  drawStatusOverlay(statusOverlay, room, visualState, options.isSelected, 1);
+  drawStatusOverlay(statusOverlay, room, visualState, options.alertMeta, options.isSelected, 1);
   container.addChild(statusOverlay);
 
-  // 3. Overlay de hover interativo
+  // 3. Overlay de hover interativo (accent teal)
   const hoverOverlay = new Graphics();
   hoverOverlay
     .poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
-    .fill({ color: 0x38bdf8, alpha: 0.14 })
-    .stroke({ width: 2.2, color: 0x7dd3fc, alpha: 0.95 });
+    .fill({ color: 0x1fb6a6, alpha: 0.14 })
+    .stroke({ width: 2.4, color: 0x1fb6a6, alpha: 0.95 });
   hoverOverlay.visible = false;
   container.addChild(hoverOverlay);
 
-  // 4. Etiqueta de código da sala + equipamento + alertas no canto frontal (Sul)
-  const equipShort =
+  // 4. Rótulo contra-escalado com LOD (zoom distante = só código | zoom próximo = código + equip/mobília)
+  const borderColor =
+    options.alertMeta.kind === 'OPEN'
+      ? 0xff4d5e
+      : options.alertMeta.kind === 'IN_PROGRESS'
+        ? 0x3aa0ff
+        : visualState === 'PREP_PENDING'
+          ? 0xffb020
+          : visualState === 'TECH_ACTIVE'
+            ? 0x3aa0ff
+            : 0x2a3a52;
+
+  const equipTag =
     room.equipment === 'TV' ? 'TV' : room.equipment === 'PROJECTOR' ? 'PROJ' : 'LOUSA';
-  const alertSuffix =
-    (room.openHandoffsCount ?? 0) > 0
-      ? ` • !${room.openHandoffsCount}`
-      : (room.pendingPrepCount ?? 0) > 0
-        ? ` • TI:${room.pendingPrepCount}`
-        : '';
+  const mobTag =
+    room.type === 'COMPUTER_LAB'
+      ? 'PCs'
+      : room.type === 'AUDITORIUM'
+        ? 'PALCO'
+        : room.type === 'TI_BASE'
+          ? 'BASE'
+          : 'CART.';
 
-  const labelText = new Text({
-    text: `${room.code} · ${equipShort}${alertSuffix}`,
-    style: {
-      fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: 11,
-      fontWeight: '700',
-      fill: 0xf8fafc,
-      letterSpacing: 0.3,
-    },
-  });
-  labelText.anchor.set(0.5, 0.5);
+  const labelContainer = new Container();
+  labelContainer.position.set(s.x, s.y - 8);
 
-  const pillWidth = Math.max(66, labelText.width + 16);
-  const pillHeight = 20;
-  const tagX = s.x;
-  const tagY = s.y - 10;
+  const labelCodeOnly = buildPillLabel(room.code, borderColor, 11);
+  const labelDetailed = buildPillLabel(`${room.code} · ${equipTag}/${mobTag}`, borderColor, 10);
+  labelDetailed.visible = false;
 
-  const badgeBg = new Graphics();
-  badgeBg
-    .roundRect(tagX - pillWidth / 2, tagY - pillHeight / 2, pillWidth, pillHeight, 6)
-    .fill({ color: 0x0b1120, alpha: 0.88 })
-    .stroke({
-      width: 1.4,
-      color: VISUAL_STATE_COLORS[visualState].border,
-      alpha: 0.95,
-    });
+  labelContainer.addChild(labelCodeOnly, labelDetailed);
+  container.addChild(labelContainer);
 
-  labelText.position.set(tagX, tagY);
-  container.addChild(badgeBg, labelText);
+  // 5. Pin "!" com tempo aberto — SOMENTE para passagem ABERTA (OPEN)
+  let alertPinContainer: Container | null = null;
+  if (options.alertMeta.kind === 'OPEN') {
+    alertPinContainer = buildAlertPin(options.alertMeta.oldestOpenCreatedAt);
+    const center = getRoomCenterIso(room);
+    alertPinContainer.position.set(center.x, center.y - WALL_HEIGHT - 12);
+    container.addChild(alertPinContainer);
+  }
 
-  // Interatividade (desabilitada em Modo Kiosk somente leitura)
+  // Interatividade (desabilitada em Modo Kiosk)
   if (!options.readOnly) {
     container.eventMode = 'static';
     container.cursor = 'pointer';
@@ -558,8 +666,13 @@ export function buildRoomVisual(
   return {
     room,
     visualState,
+    alertMeta: options.alertMeta,
     container,
     statusOverlay,
     hoverOverlay,
+    labelContainer,
+    labelCodeOnly,
+    labelDetailed,
+    alertPinContainer,
   };
 }

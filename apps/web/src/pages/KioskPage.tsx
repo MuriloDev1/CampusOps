@@ -215,8 +215,10 @@ export function KioskPage({ ops }: KioskPageProps) {
           <div className="relative min-h-0 flex-1">
             <IsometricFloorMap
               floor={ops.activeFloor}
+              handoffs={state?.handoffs ?? []}
               selectedRoomId={null}
               activeUserId={null}
+              userUpdatedAt={ops.userUpdatedAt}
               readOnly={true}
               backgroundHex={KIOSK_BG}
             />

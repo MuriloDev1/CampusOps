@@ -24,13 +24,45 @@ import {
 import { createCampusSocket, type CampusClientSocket } from '../lib/socket.js';
 
 const ACTIVE_USER_STORAGE_KEY = 'campusops:activeUserId';
+const USER_TIMESTAMPS_STORAGE_KEY = 'campusops:userChangedAt';
 
 export type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 
 export interface ToastNotice {
   id: number;
   tone: 'success' | 'info' | 'error';
   message: string;
+  action?: ToastAction;
+}
+
+function loadStoredTimestamps(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(USER_TIMESTAMPS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredTimestamps(map: Record<string, number>): void {
+  try {
+    window.localStorage.setItem(USER_TIMESTAMPS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage failures
+  }
 }
 
 function toSummary(user: UserDTO): UserSummaryDTO {
@@ -47,10 +79,6 @@ function toSummary(user: UserDTO): UserSummaryDTO {
   };
 }
 
-/**
- * Recalcula listas de técnicos por sala, contadores de alertas/preparos e contagem por andar
- * para manter mapa PixiJS, cards e badges 100% sincronizados após qualquer evento WebSocket.
- */
 function reconcileDerivedFloors(
   floors: FloorWithRoomsDTO[],
   users: UserDTO[],
@@ -165,11 +193,22 @@ function upsertScheduleInState(
   };
 }
 
+function triggerHapticTap(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(10);
+    }
+  } catch {
+    // ignore unsupported environments
+  }
+}
+
 export function useCampusOpsState() {
   const [state, setState] = useState<AppStateDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('reconnecting');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => Date.now());
   const [activeFloorNumber, setActiveFloorNumber] = useState<number>(1);
   const [activeUserId, setActiveUserIdState] = useState<string | null>(() => {
     try {
@@ -178,19 +217,48 @@ export function useCampusOpsState() {
       return null;
     }
   });
+  const [userUpdatedAt, setUserUpdatedAt] = useState<Record<string, number>>(loadStoredTimestamps);
+  const [recentHandoffHighlights, setRecentHandoffHighlights] = useState<Record<string, number>>(
+    {},
+  );
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
   const socketRef = useRef<CampusClientSocket | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const activeFloorRef = useRef(activeFloorNumber);
   activeFloorRef.current = activeFloorNumber;
 
-  const showToast = useCallback((tone: ToastNotice['tone'], message: string) => {
-    const id = Date.now();
-    setToast({ id, tone, message });
-    setTimeout(() => {
-      setToast((current) => (current?.id === id ? null : current));
-    }, 3200);
+  const markUserChanged = useCallback((userId: string) => {
+    const now = Date.now();
+    setUserUpdatedAt((prev) => {
+      const next = { ...prev, [userId]: now };
+      saveStoredTimestamps(next);
+      return next;
+    });
+  }, []);
+
+  const showToast = useCallback(
+    (tone: ToastNotice['tone'], message: string, action?: ToastAction) => {
+      const id = Date.now();
+      setToast({ id, tone, message, action });
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      const duration = action ? 5000 : 3200;
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((current) => (current?.id === id ? null : current));
+      }, duration);
+    },
+    [],
+  );
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
   }, []);
 
   const setActiveUserId = useCallback((userId: string) => {
@@ -198,7 +266,7 @@ export function useCampusOpsState() {
     try {
       window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, userId);
     } catch {
-      // ignora em modo privado sem storage
+      // ignora em modo privado
     }
   }, []);
 
@@ -207,9 +275,9 @@ export function useCampusOpsState() {
     try {
       const snapshot = await fetchAppState();
       setState(snapshot);
+      setLastSyncedAt(Date.now());
       setError(null);
 
-      // Garante um técnico ativo válido salvo em localStorage
       if (snapshot.users.length > 0) {
         setActiveUserIdState((current) => {
           const valid = current && snapshot.users.some((u) => u.id === current);
@@ -231,7 +299,6 @@ export function useCampusOpsState() {
     }
   }, []);
 
-  // Carregamento inicial + assinatura WebSocket com reconexão automática
   useEffect(() => {
     void refreshState(false);
 
@@ -242,9 +309,9 @@ export function useCampusOpsState() {
 
     socket.on('connect', () => {
       setConnectionStatus('connected');
+      setLastSyncedAt(Date.now());
       socket.emit('floor:subscribe', activeFloorRef.current);
       if (hasConnectedOnce) {
-        // Ressincroniza o snapshot após reconexão para não perder eventos offline
         void refreshState(true);
       }
       hasConnectedOnce = true;
@@ -259,26 +326,45 @@ export function useCampusOpsState() {
     });
 
     socket.on(WS_EVENTS.TECHNICIAN_UPDATED, (user) => {
+      setLastSyncedAt(Date.now());
+      markUserChanged(user.id);
       setState((prev) => upsertUserInState(prev, user));
     });
 
     socket.on(WS_EVENTS.TECHNICIAN_MOVED, ({ user }) => {
+      setLastSyncedAt(Date.now());
+      markUserChanged(user.id);
       setState((prev) => upsertUserInState(prev, user));
     });
 
     socket.on(WS_EVENTS.HANDOFF_CREATED, (handoff) => {
+      setLastSyncedAt(Date.now());
+      const arrivedAt = Date.now();
+      setRecentHandoffHighlights((prev) => ({ ...prev, [handoff.id]: arrivedAt }));
       setState((prev) => upsertHandoffInState(prev, handoff));
+
+      window.setTimeout(() => {
+        setRecentHandoffHighlights((prev) => {
+          if (prev[handoff.id] !== arrivedAt) return prev;
+          const copy = { ...prev };
+          delete copy[handoff.id];
+          return copy;
+        });
+      }, 10_500);
     });
 
     socket.on(WS_EVENTS.HANDOFF_UPDATED, (handoff) => {
+      setLastSyncedAt(Date.now());
       setState((prev) => upsertHandoffInState(prev, handoff));
     });
 
     socket.on(WS_EVENTS.SCHEDULE_UPDATED, (schedule) => {
+      setLastSyncedAt(Date.now());
       setState((prev) => upsertScheduleInState(prev, schedule));
     });
 
     socket.on(WS_EVENTS.SCHEDULE_SYNCED, () => {
+      setLastSyncedAt(Date.now());
       void refreshState(true);
     });
 
@@ -287,9 +373,8 @@ export function useCampusOpsState() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [refreshState]);
+  }, [refreshState, markUserChanged]);
 
-  // Atualiza assinatura de andar sempre que o usuário alternar o andar ativo
   useEffect(() => {
     if (socketRef.current?.connected) {
       socketRef.current.emit('floor:subscribe', activeFloorNumber);
@@ -309,37 +394,62 @@ export function useCampusOpsState() {
   }, [state, activeFloorNumber]);
 
   const moveActiveUserToRoom = useCallback(
-    async (roomId: string, roomLabel?: string) => {
+    async (roomId: string, roomLabel?: string, skipUndo = false) => {
       if (!activeUser) return;
+      const previousRoomId = activeUser.currentRoomId;
+      const previousRoomCode = activeUser.currentRoom?.code ?? null;
+
       setBusyAction(`move:${roomId}`);
       try {
         const updated = await moveTechnicianLocation(activeUser.id, roomId);
+        markUserChanged(updated.id);
         setState((prev) => upsertUserInState(prev, updated));
-        showToast('success', `${activeUser.name.split(' ')[0]} movido para ${roomLabel ?? updated.currentRoom?.code ?? 'sala'}.`);
+        triggerHapticTap();
+
+        const targetCode = roomLabel ?? updated.currentRoom?.code ?? 'sala';
+        const canUndo = !skipUndo && previousRoomId && previousRoomId !== roomId;
+
+        showToast(
+          'success',
+          `Movido para ${targetCode}`,
+          canUndo
+            ? {
+                label: 'Desfazer',
+                onClick: () => {
+                  dismissToast();
+                  void moveActiveUserToRoom(previousRoomId, previousRoomCode ?? undefined, true);
+                },
+              }
+            : undefined,
+        );
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao mover técnico.');
       } finally {
         setBusyAction(null);
       }
     },
-    [activeUser, showToast],
+    [activeUser, markUserChanged, showToast, dismissToast],
   );
 
   const updateActiveUserStatus = useCallback(
-    async (payload: { status?: TechnicianStatus; statusText?: string | null }) => {
+    async (
+      payload: { status?: TechnicianStatus; statusText?: string | null },
+      toastText = 'Salvo',
+    ) => {
       if (!activeUser) return;
       setBusyAction('status');
       try {
         const updated = await updateTechnicianStatus(activeUser.id, payload);
+        markUserChanged(updated.id);
         setState((prev) => upsertUserInState(prev, updated));
-        showToast('success', 'Status atualizado em tempo real.');
+        showToast('success', toastText);
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao atualizar status.');
       } finally {
         setBusyAction(null);
       }
     },
-    [activeUser, showToast],
+    [activeUser, markUserChanged, showToast],
   );
 
   const updateActiveUserAvatar = useCallback(
@@ -348,8 +458,9 @@ export function useCampusOpsState() {
       setBusyAction('avatar');
       try {
         const updated = await updateTechnicianAvatar(activeUser.id, avatarConfig);
+        markUserChanged(updated.id);
         setState((prev) => upsertUserInState(prev, updated));
-        showToast('success', 'Visual do avatar salvo e sincronizado no mapa!');
+        showToast('success', 'Visual do avatar salvo');
         return true;
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao salvar visual do avatar.');
@@ -358,7 +469,7 @@ export function useCampusOpsState() {
         setBusyAction(null);
       }
     },
-    [activeUser, showToast],
+    [activeUser, markUserChanged, showToast],
   );
 
   const submitHandoff = useCallback(
@@ -371,7 +482,7 @@ export function useCampusOpsState() {
           createdById: activeUser.id,
         });
         setState((prev) => upsertHandoffInState(prev, created));
-        showToast('success', `Card de passagem de turno criado em ${created.room?.code ?? 'sala'}.`);
+        showToast('success', `Card aberto em ${created.room?.code ?? 'sala'}`);
         return true;
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao criar card.');
@@ -393,7 +504,7 @@ export function useCampusOpsState() {
           userId: activeUser.id,
         });
         setState((prev) => upsertHandoffInState(prev, updated));
-        showToast('info', 'Passagem de turno assumida.');
+        showToast('info', 'Passagem de turno assumida');
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao assumir card.');
       } finally {
@@ -401,6 +512,24 @@ export function useCampusOpsState() {
       }
     },
     [activeUser, showToast],
+  );
+
+  const reopenHandoff = useCallback(
+    async (handoffId: string) => {
+      setBusyAction(`handoff:${handoffId}`);
+      try {
+        const updated = await updateShiftHandoff(handoffId, {
+          action: 'REOPEN',
+        });
+        setState((prev) => upsertHandoffInState(prev, updated));
+        showToast('info', 'Card reaberto');
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : 'Erro ao reabrir card.');
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [showToast],
   );
 
   const resolveHandoff = useCallback(
@@ -413,14 +542,20 @@ export function useCampusOpsState() {
           userId: activeUser.id,
         });
         setState((prev) => upsertHandoffInState(prev, updated));
-        showToast('success', 'Passagem de turno concluída e arquivada.');
+        showToast('success', 'Passagem concluída', {
+          label: 'Desfazer',
+          onClick: () => {
+            dismissToast();
+            void reopenHandoff(handoffId);
+          },
+        });
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao concluir card.');
       } finally {
         setBusyAction(null);
       }
     },
-    [activeUser, showToast],
+    [activeUser, showToast, dismissToast, reopenHandoff],
   );
 
   const assumeSchedule = useCallback(
@@ -433,6 +568,9 @@ export function useCampusOpsState() {
           prepStatus: 'ASSUMED',
           moveTechnician,
         });
+        if (result.technician) {
+          markUserChanged(result.technician.id);
+        }
         setState((prev) => {
           let next = upsertScheduleInState(prev, result.schedule);
           if (result.technician) {
@@ -441,7 +579,6 @@ export function useCampusOpsState() {
           return next;
         });
 
-        // Se o técnico foi movido para uma sala de outro andar, foca automaticamente o andar
         if (result.technician?.currentRoom && state) {
           const targetFloor = state.floors.find(
             (f) => f.id === result.technician?.currentRoom?.floorId,
@@ -454,8 +591,8 @@ export function useCampusOpsState() {
         showToast(
           'success',
           result.technician
-            ? `Preparo assumido e localização atualizada para ${result.technician.currentRoom?.code ?? 'a sala'}.`
-            : 'Preparo assumido com sucesso.',
+            ? `Preparo assumido · movido para ${result.technician.currentRoom?.code ?? 'sala'}`
+            : 'Preparo assumido',
         );
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao assumir preparo.');
@@ -463,7 +600,7 @@ export function useCampusOpsState() {
         setBusyAction(null);
       }
     },
-    [activeUser, state, showToast],
+    [activeUser, state, markUserChanged, showToast],
   );
 
   const completeSchedule = useCallback(
@@ -477,7 +614,7 @@ export function useCampusOpsState() {
           moveTechnician: false,
         });
         setState((prev) => upsertScheduleInState(prev, result.schedule));
-        showToast('success', 'Preparo de TI marcado como concluído.');
+        showToast('success', 'Preparo concluído');
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Erro ao concluir preparo.');
       } finally {
@@ -493,12 +630,12 @@ export function useCampusOpsState() {
       const res = await triggerScheduleSync();
       if (res.ok) {
         await refreshState(true);
-        showToast('info', `Agenda sincronizada (${res.count} item(ns)).`);
+        showToast('info', `Agenda sincronizada (${res.count})`);
       } else {
-        showToast('info', 'Agenda externa indisponível no momento — dados locais mantidos.');
+        showToast('info', 'Agenda externa indisponível — dados locais mantidos');
       }
     } catch {
-      showToast('error', 'Falha ao acionar sincronização da agenda.');
+      showToast('error', 'Falha ao sincronizar agenda');
     } finally {
       setBusyAction(null);
     }
@@ -509,14 +646,18 @@ export function useCampusOpsState() {
     loading,
     error,
     connectionStatus,
+    lastSyncedAt,
     activeFloorNumber,
     setActiveFloorNumber,
     activeFloor,
     activeUser,
     activeUserId: activeUser?.id ?? null,
     setActiveUserId,
+    userUpdatedAt,
+    recentHandoffHighlights,
     busyAction,
     toast,
+    dismissToast,
     refreshState,
     moveActiveUserToRoom,
     updateActiveUserStatus,
@@ -524,6 +665,7 @@ export function useCampusOpsState() {
     submitHandoff,
     assumeHandoff,
     resolveHandoff,
+    reopenHandoff,
     assumeSchedule,
     completeSchedule,
     syncSchedulesNow,

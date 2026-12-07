@@ -202,8 +202,10 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
             <div className="h-[440px] w-full sm:h-[520px] lg:h-[calc(100vh-310px)] lg:min-h-[480px]">
               <IsometricFloorMap
                 floor={ops.activeFloor}
+                handoffs={state.handoffs}
                 selectedRoomId={selectedRoomId}
                 activeUserId={ops.activeUserId}
+                userUpdatedAt={ops.userUpdatedAt}
                 clickToMoveEnabled={clickToMoveEnabled}
                 onToggleClickToMove={() => setClickToMoveEnabled((v) => !v)}
                 onRoomClick={handleRoomClick}
@@ -329,26 +331,35 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
         onSave={ops.updateActiveUserAvatar}
       />
 
-      {/* Toast flutuante */}
+      {/* Toast flutuante com ação Desfazer */}
       {ops.toast && (
-        <div className="pointer-events-none fixed right-4 bottom-4 z-50">
+        <div className="fixed right-4 bottom-24 z-50 lg:bottom-4">
           <div
-            className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-md ${
+            className={`panel-surface flex items-center gap-3 px-4 py-2.5 text-xs font-semibold ${
               ops.toast.tone === 'error'
-                ? 'border-red-500/60 bg-red-950/90 text-red-100'
+                ? 'border-alert text-alert'
                 : ops.toast.tone === 'success'
-                  ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-100'
-                  : 'border-sky-500/60 bg-slate-900/95 text-sky-100'
+                  ? 'border-ok text-white'
+                  : 'border-accent text-white'
             }`}
           >
             {ops.toast.tone === 'error' ? (
-              <XCircle className="h-4 w-4 text-red-400" />
+              <XCircle className="h-4 w-4 shrink-0 text-alert" />
             ) : ops.toast.tone === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-ok" />
             ) : (
-              <Info className="h-4 w-4 text-sky-400" />
+              <Info className="h-4 w-4 shrink-0 text-accent" />
             )}
             <span>{ops.toast.message}</span>
+            {ops.toast.action && (
+              <button
+                type="button"
+                onClick={ops.toast.action.onClick}
+                className="ml-1 rounded-[2px] border border-accent bg-accent px-2 py-0.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong"
+              >
+                {ops.toast.action.label}
+              </button>
+            )}
           </div>
         </div>
       )}
