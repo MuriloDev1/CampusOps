@@ -97,30 +97,227 @@ export function getRoomCenterIso(room: RoomDTO): IsoPoint {
   return gridToIso(room.isoX + room.isoWidth / 2, room.isoY + room.isoHeight / 2);
 }
 
+export interface BuildingBlockBounds {
+  block: string;
+  minGx: number;
+  maxGx: number;
+  minGy: number;
+  maxGy: number;
+  labelWorldX: number;
+  labelWorldY: number;
+}
+
+export interface IslandClusterBounds {
+  id: string;
+  minGx: number;
+  maxGx: number;
+  minGy: number;
+  maxGy: number;
+}
+
+function getBuildingClusterKey(block: string): string {
+  const norm = block.toLowerCase();
+  if (norm.includes('a definir')) return 'island-pending';
+  if (norm.includes('fund 1')) return 'island-fund1';
+  if (norm.includes('auditório') || norm.includes('auditorio')) return 'island-auditorio';
+  if (norm.includes('convivência') || norm.includes('convivencia')) return 'island-convivencia';
+  if (norm.includes('administrativo')) return 'island-admin';
+  if (norm.includes('pedagógico') || norm.includes('pedagogico')) return 'island-pedagogico';
+  if (norm.includes('prédio a')) return 'island-a';
+  if (norm.includes('prédio b')) return 'island-b';
+  if (norm.includes('prédio c')) return 'island-c';
+  if (norm.includes('prédio e')) return 'island-e';
+  if (norm.includes('prédio f')) return 'island-f';
+  if (norm.includes('prédio p')) return 'island-p';
+  return `island-${norm}`;
+}
+
+export interface BuildingFilterOption {
+  id: string;
+  label: string;
+  blocks: string[];
+}
+
 /**
- * Calcula bounds exatos do andar em coordenadas isométricas considerando as salas reais,
- * parede traseira, avatares/balões acima do topo e espessura da base — elimina vazio excessivo e cortes.
+ * Normaliza o nome de bloco em grupos de filtro amigáveis para a sub-barra de Prédios.
  */
-export function computeFloorIsoBounds(floor: FloorWithRoomsDTO): {
+export function getBuildingFilterGroup(block: string): {
+  id: string;
+  label: string;
+  shortLabel: string;
+} {
+  const norm = block.toLowerCase();
+  if (norm.includes('prédio e')) {
+    return {
+      id: 'E',
+      label: norm.includes('apoio ti') ? 'Prédio E · TI' : 'Prédio E',
+      shortLabel: 'Prédio E',
+    };
+  }
+  if (norm.includes('prédio a')) return { id: 'A', label: 'Prédio A', shortLabel: 'Prédio A' };
+  if (norm.includes('prédio b')) return { id: 'B', label: 'Prédio B', shortLabel: 'Prédio B' };
+  if (norm.includes('prédio c')) return { id: 'C', label: 'Prédio C', shortLabel: 'Prédio C' };
+  if (norm.includes('prédio p')) return { id: 'P', label: 'Prédio P', shortLabel: 'Prédio P' };
+  if (norm.includes('prédio f')) return { id: 'F', label: 'Prédio F', shortLabel: 'Prédio F' };
+  if (norm.includes('fund 1')) return { id: 'FUND1', label: 'Fund 1', shortLabel: 'Fund 1' };
+  if (norm.includes('auditório') || norm.includes('auditorio')) {
+    return { id: 'AUD', label: 'Auditório', shortLabel: 'Auditório' };
+  }
+  if (norm.includes('convivência') || norm.includes('convivencia')) {
+    return { id: 'CONV', label: 'Convivência', shortLabel: 'Cantina' };
+  }
+  if (norm.includes('administrativo')) {
+    return { id: 'ADMIN', label: 'Administrativo', shortLabel: 'Admin' };
+  }
+  if (norm.includes('a definir')) {
+    return { id: 'PENDING', label: 'Setores a Definir', shortLabel: 'A Definir' };
+  }
+  if (norm.includes('pedagógico') || norm.includes('pedagogico')) {
+    return { id: 'PED', label: 'Pedagógico', shortLabel: 'Pedagógico' };
+  }
+  return { id: block, label: block, shortLabel: block };
+}
+
+/**
+ * Aplica espaçamento visual extra entre prédios separados (sem alterar coordenadas do banco)
+ * para que cada prédio apareça como uma ilha bem espaçada quando "Todos os Prédios" está ativo.
+ */
+export function getVisualRoomOffset(block: string): { dx: number; dy: number } {
+  const norm = block.toLowerCase();
+  if (norm.includes('prédio e')) return { dx: 4, dy: 0 };
+  if (norm.includes('prédio f')) return { dx: 4, dy: 0 };
+  if (norm.includes('prédio p')) return { dx: 0, dy: 3 };
+  return { dx: 0, dy: 0 };
+}
+
+export function toVisualRoom(room: RoomDTO): RoomDTO {
+  const { dx, dy } = getVisualRoomOffset(room.block);
+  if (dx === 0 && dy === 0) return room;
+  return {
+    ...room,
+    isoX: room.isoX + dx,
+    isoY: room.isoY + dy,
+  };
+}
+
+export function filterAndSpaceFloorRooms(
+  floor: FloorWithRoomsDTO,
+  buildingFilterId: string | null,
+): RoomDTO[] {
+  const matching =
+    !buildingFilterId || buildingFilterId === 'ALL'
+      ? floor.rooms
+      : floor.rooms.filter((r) => getBuildingFilterGroup(r.block).id === buildingFilterId);
+
+  return matching.map(toVisualRoom);
+}
+
+/**
+ * Agrupa as salas visuais do andar por ilha física independente de prédio
+ * (Prédio A, Prédio B, Prédio C, Prédio E, Prédio F, Prédio P e Fund 1)
+ * para desenhar plataformas 3D separadas com espaço entre cada prédio.
+ */
+export function computeIslandClusters(rooms: readonly RoomDTO[]): IslandClusterBounds[] {
+  const clusters = new Map<string, IslandClusterBounds>();
+
+  for (const room of rooms) {
+    const key = getBuildingClusterKey(room.block);
+    const existing = clusters.get(key);
+    const rMaxX = room.isoX + room.isoWidth;
+    const rMaxY = room.isoY + room.isoHeight;
+
+    if (!existing) {
+      clusters.set(key, {
+        id: key,
+        minGx: room.isoX,
+        maxGx: rMaxX,
+        minGy: room.isoY,
+        maxGy: rMaxY,
+      });
+    } else {
+      existing.minGx = Math.min(existing.minGx, room.isoX);
+      existing.maxGx = Math.max(existing.maxGx, rMaxX);
+      existing.minGy = Math.min(existing.minGy, room.isoY);
+      existing.maxGy = Math.max(existing.maxGy, rMaxY);
+    }
+  }
+
+  return Array.from(clusters.values()).sort(
+    (a, b) => a.minGx + a.minGy - (b.minGx + b.minGy),
+  );
+}
+
+/**
+ * Calcula a posição de etiqueta de setor/bloco (PRÉDIO A, PRÉDIO E · APOIO TI, PRÉDIO F, etc.)
+ * para cada bloco presente nas salas visíveis.
+ */
+export function computeBuildingBlockLabels(rooms: readonly RoomDTO[]): BuildingBlockBounds[] {
+  const byBlock = new Map<
+    string,
+    { minGx: number; maxGx: number; minGy: number; maxGy: number }
+  >();
+
+  for (const room of rooms) {
+    const existing = byBlock.get(room.block);
+    const rMaxX = room.isoX + room.isoWidth;
+    const rMaxY = room.isoY + room.isoHeight;
+
+    if (!existing) {
+      byBlock.set(room.block, {
+        minGx: room.isoX,
+        maxGx: rMaxX,
+        minGy: room.isoY,
+        maxGy: rMaxY,
+      });
+    } else {
+      existing.minGx = Math.min(existing.minGx, room.isoX);
+      existing.maxGx = Math.max(existing.maxGx, rMaxX);
+      existing.minGy = Math.min(existing.minGy, room.isoY);
+      existing.maxGy = Math.max(existing.maxGy, rMaxY);
+    }
+  }
+
+  const results: BuildingBlockBounds[] = [];
+  for (const [block, rect] of byBlock.entries()) {
+    const midNorth = gridToIso((rect.minGx + rect.maxGx) / 2, rect.minGy);
+    results.push({
+      block,
+      ...rect,
+      labelWorldX: midNorth.x,
+      labelWorldY: midNorth.y - 58,
+    });
+  }
+  return results;
+}
+
+/**
+ * Calcula bounds exatos em coordenadas isométricas para as salas visíveis (andar inteiro ou prédio filtrado),
+ * enquadrando com padding responsivo sem cortar nenhuma sala.
+ */
+export function computeRoomsIsoBounds(
+  rooms: readonly RoomDTO[],
+  fallbackCols = 16,
+  fallbackRows = 12,
+  narrowViewport = false,
+): {
   minX: number;
   maxX: number;
   minY: number;
   maxY: number;
 } {
   let minGx = 0;
-  let maxGx = floor.gridCols;
+  let maxGx = fallbackCols;
   let minGy = 0;
-  let maxGy = floor.gridRows;
+  let maxGy = fallbackRows;
 
-  if (floor.rooms.length > 0) {
-    minGx = Math.min(...floor.rooms.map((r) => r.isoX));
-    maxGx = Math.max(...floor.rooms.map((r) => r.isoX + r.isoWidth));
-    minGy = Math.min(...floor.rooms.map((r) => r.isoY));
-    maxGy = Math.max(...floor.rooms.map((r) => r.isoY + r.isoHeight));
+  if (rooms.length > 0) {
+    minGx = Math.min(...rooms.map((r) => r.isoX));
+    maxGx = Math.max(...rooms.map((r) => r.isoX + r.isoWidth));
+    minGy = Math.min(...rooms.map((r) => r.isoY));
+    maxGy = Math.max(...rooms.map((r) => r.isoY + r.isoHeight));
   }
 
-  // Usa o retângulo mínimo ocupado pelas salas + pequena borda da plataforma
-  const padGrid = 0.25;
+  const padGrid = narrowViewport ? 0.75 : 0.5;
   const corners = getRoomCorners(
     minGx - padGrid,
     minGy - padGrid,
@@ -130,13 +327,30 @@ export function computeFloorIsoBounds(floor: FloorWithRoomsDTO): {
 
   const xs = corners.map((c) => c.x);
   const ys = corners.map((c) => c.y);
+  const horizontalMargin = narrowViewport ? 86 : 46;
+  const topMargin = narrowViewport ? 98 : 90;
+  const bottomMargin = narrowViewport ? 68 : 42;
 
   return {
-    minX: Math.min(...xs) - 24,
-    maxX: Math.max(...xs) + 24,
-    minY: Math.min(...ys) - 72, // parede (40px) + margem para balão/pin sem espaço morto excessivo
-    maxY: Math.max(...ys) + 32, // espessura da laje + etiqueta frontal
+    minX: Math.min(...xs) - horizontalMargin,
+    maxX: Math.max(...xs) + horizontalMargin,
+    minY: Math.min(...ys) - topMargin,
+    maxY: Math.max(...ys) + bottomMargin,
   };
+}
+
+export function computeFloorIsoBounds(
+  floor: FloorWithRoomsDTO,
+  buildingFilterId: string | null = null,
+  narrowViewport = false,
+): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+} {
+  const visibleRooms = filterAndSpaceFloorRooms(floor, buildingFilterId);
+  return computeRoomsIsoBounds(visibleRooms, floor.gridCols, floor.gridRows, narrowViewport);
 }
 
 export function buildRoomAlertMap(handoffs: ShiftHandoffDTO[]): Map<string, RoomAlertMeta> {
@@ -226,6 +440,54 @@ export interface AvatarWorldTarget {
   gridX: number;
   gridY: number;
   zIndex: number;
+}
+
+/**
+ * Apenas apresentação: quando 2+ técnicos estão na mesma sala, distribui os avatares entre os
+ * spawnOffsets da sala maximizando a distância horizontal em tela (evita cabeças/balões sobrepostos).
+ * Não altera o spawnSlotIndex persistido pela API.
+ */
+export function resolveSpreadRoomPositions(
+  room: RoomDTO,
+  occupants: ReadonlyArray<{ id: string; spawnSlotIndex: number }>,
+): Map<string, AvatarWorldTarget> {
+  const result = new Map<string, AvatarWorldTarget>();
+  const offsets: SpawnOffset[] =
+    room.spawnOffsets.length > 0 ? room.spawnOffsets : [{ x: 1, y: 1 }];
+
+  const ordered = [...occupants].sort(
+    (a, b) => a.spawnSlotIndex - b.spawnSlotIndex || a.id.localeCompare(b.id),
+  );
+
+  if (ordered.length <= 1 || offsets.length < ordered.length) {
+    const slotUsage = new Map<number, number>();
+    for (const occ of ordered) {
+      const used = slotUsage.get(occ.spawnSlotIndex) ?? 0;
+      slotUsage.set(occ.spawnSlotIndex, used + 1);
+      result.set(occ.id, resolveRoomAvatarPosition(room, occ.spawnSlotIndex, used));
+    }
+    return result;
+  }
+
+  // Ordena offsets pelo X em tela (isoX = (x - y) * 32) para espalhar horizontalmente
+  const byScreenX = [...offsets].sort((a, b) => a.x - a.y - (b.x - b.y) || a.y - b.y);
+  const n = ordered.length;
+  const m = byScreenX.length;
+
+  ordered.forEach((occ, k) => {
+    const idx = n === 1 ? 0 : Math.round((k * (m - 1)) / (n - 1));
+    const offset = byScreenX[idx] ?? { x: 1, y: 1 };
+    const gridX = room.isoX + offset.x + 0.5;
+    const gridY = room.isoY + offset.y + 0.5;
+    result.set(occ.id, {
+      isoPos: gridToIso(gridX, gridY),
+      gridX,
+      gridY,
+      zIndex: Math.round((gridX + gridY) * 100),
+    });
+  });
+
+  return result;
 }
 
 export function resolveRoomAvatarPosition(

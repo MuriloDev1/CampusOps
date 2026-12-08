@@ -1,25 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Application, Container, Graphics, TextureStyle } from 'pixi.js';
-import { LocateFixed, MousePointerClick, ZoomIn, ZoomOut } from 'lucide-react';
-import type { FloorWithRoomsDTO, RoomDTO, ShiftHandoffDTO } from '@campusops/shared';
-import { prefersReducedMotion } from '../lib/statusTokens.js';
+import { FileText, LocateFixed, MousePointerClick, X, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  ROOM_EQUIPMENT_LABELS,
+  type FloorWithRoomsDTO,
+  type RoomDTO,
+  type ShiftHandoffDTO,
+  type UserSummaryDTO,
+} from '@campusops/shared';
+import {
+  STATUS_PRESENTATION,
+  getHandoffAgeInfo,
+  prefersReducedMotion,
+} from '../lib/statusTokens.js';
 import { AvatarLayerManager, loadTechnicianSprites } from './AvatarRenderer.js';
 import {
   VISUAL_STATE_COLORS,
   buildRoomAlertMap,
-  computeFloorIsoBounds,
+  computeBuildingBlockLabels,
+  computeRoomsIsoBounds,
+  filterAndSpaceFloorRooms,
   getRoomCenterIso,
   getRoomCorners,
+  getRoomVisualState,
+  resolveRoomAvatarPosition,
+  resolveSpreadRoomPositions,
+  type BuildingBlockBounds,
+  type RoomAlertMeta,
 } from './iso.js';
 import {
   buildRoomVisual,
   drawFloorPlatform,
-  updateRoomLabelScaleAndLod,
   updateRoomPulse,
   type RenderedRoomHandle,
 } from './roomRenderer.js';
 
 TextureStyle.defaultOptions.scaleMode = 'nearest';
+
+const RECENT_BUBBLE_WINDOW_MS = 10 * 60 * 1000;
+const CLOSE_ZOOM_THRESHOLD = 1.35;
 
 interface IsometricFloorMapProps {
   floor: FloorWithRoomsDTO | null;
@@ -27,10 +46,13 @@ interface IsometricFloorMapProps {
   selectedRoomId: string | null;
   activeUserId: string | null;
   userUpdatedAt?: Record<string, number>;
+  buildingFilterId?: string | null;
   readOnly?: boolean;
   clickToMoveEnabled?: boolean;
   onToggleClickToMove?: () => void;
   onRoomClick?: (room: RoomDTO) => void;
+  onOpenRoomDetails?: (room: RoomDTO) => void;
+  onBackgroundClick?: () => void;
   backgroundHex?: string;
 }
 
@@ -53,16 +75,66 @@ interface CameraTween {
   targetScale: number;
 }
 
+interface RoomOverlayModel {
+  room: RoomDTO;
+  displayCode: string;
+  detailLine: string;
+  borderHex: string;
+  isSelected: boolean;
+  labelWorldX: number;
+  labelWorldY: number;
+  alertMeta: RoomAlertMeta;
+  pinWorldX: number;
+  pinWorldY: number;
+}
+
+interface AvatarOverlayModel {
+  user: UserSummaryDTO;
+  roomId: string;
+  firstName: string;
+  accentHex: string;
+  statusGlyph: string;
+  statusColorHex: string;
+  bubbleText: string | null;
+  fallbackWorldX: number;
+  fallbackWorldY: number;
+}
+
+function getRoomDisplayCode(code: string): string {
+  return code === 'AUDITORIO' ? 'AUDITÓRIO' : code;
+}
+
+function getRoomDetailLine(room: RoomDTO): string {
+  const equip =
+    room.equipment === 'TV'
+      ? 'TV'
+      : room.equipment === 'PROJECTOR'
+        ? 'Projetor'
+        : 'Lousa';
+  const mob =
+    room.type === 'COMPUTER_LAB'
+      ? 'PCs'
+      : room.type === 'AUDITORIUM'
+        ? 'Auditório'
+        : room.type === 'TI_BASE'
+          ? 'Base TI'
+          : 'Carteiras';
+  return `${equip} · ${mob}`;
+}
+
 export function IsometricFloorMap({
   floor,
   handoffs,
   selectedRoomId,
   activeUserId,
   userUpdatedAt = {},
+  buildingFilterId = 'ALL',
   readOnly = false,
   clickToMoveEnabled = true,
   onToggleClickToMove,
   onRoomClick,
+  onOpenRoomDetails,
+  onBackgroundClick,
   backgroundHex = '#080C14',
 }: IsometricFloorMapProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -74,10 +146,25 @@ export function IsometricFloorMap({
   const roomHandlesRef = useRef<RenderedRoomHandle[]>([]);
   const ripplesRef = useRef<ActiveRipple[]>([]);
 
+  // Refs DOM para atualização 60fps via translate3d sem re-renderizar React
+  const blockLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const roomLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const alertPinElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const avatarLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
   const selectedRoomIdRef = useRef<string | null>(selectedRoomId);
   const onRoomClickRef = useRef(onRoomClick);
+  const onBackgroundClickRef = useRef(onBackgroundClick);
   const floorRef = useRef(floor);
   const activeUserIdRef = useRef(activeUserId);
+
+  const visibleRooms = useMemo<RoomDTO[]>(() => {
+    if (!floor) return [];
+    return filterAndSpaceFloorRooms(floor, buildingFilterId);
+  }, [floor, buildingFilterId]);
+
+  const visibleRoomsRef = useRef<RoomDTO[]>(visibleRooms);
+  visibleRoomsRef.current = visibleRooms;
 
   const cameraScaleRef = useRef(1);
   const panOffsetRef = useRef({ x: 0, y: 0 });
@@ -93,48 +180,268 @@ export function IsometricFloorMap({
     targetScale: 1,
   });
   const didDragRef = useRef(false);
+  const isCloseZoomRef = useRef(false);
+
   const [pixiReady, setPixiReady] = useState(false);
+  const [isCloseZoom, setIsCloseZoom] = useState(false);
   const [spriteError, setSpriteError] = useState<string | null>(null);
 
   selectedRoomIdRef.current = selectedRoomId;
   onRoomClickRef.current = onRoomClick;
+  onBackgroundClickRef.current = onBackgroundClick;
   floorRef.current = floor;
   activeUserIdRef.current = activeUserId;
+
+  // Modelos declarativos para o overlay HTML/CSS nítido
+  const { blockOverlays, roomOverlays, avatarOverlays } = useMemo<{
+    blockOverlays: BuildingBlockBounds[];
+    roomOverlays: RoomOverlayModel[];
+    avatarOverlays: AvatarOverlayModel[];
+  }>(() => {
+    if (!floor || visibleRooms.length === 0) {
+      return { blockOverlays: [], roomOverlays: [], avatarOverlays: [] };
+    }
+
+    const blocksList = computeBuildingBlockLabels(visibleRooms);
+    const alertMap = buildRoomAlertMap(handoffs);
+    const nowMs = Date.now();
+
+    const roomsList: RoomOverlayModel[] = [];
+    const avatarsList: AvatarOverlayModel[] = [];
+
+    for (const room of visibleRooms) {
+      const alertMeta: RoomAlertMeta = alertMap.get(room.id) ?? {
+        kind: 'NONE',
+        openCount: 0,
+        inProgressCount: 0,
+        oldestOpenCreatedAt: null,
+      };
+      const visualState = getRoomVisualState(room, alertMeta);
+      const [, east, south] = getRoomCorners(
+        room.isoX,
+        room.isoY,
+        room.isoWidth,
+        room.isoHeight,
+      );
+
+      const borderHex =
+        alertMeta.kind === 'OPEN'
+          ? '#FF4D5E'
+          : alertMeta.kind === 'IN_PROGRESS'
+            ? '#3AA0FF'
+            : visualState === 'PREP_PENDING'
+              ? '#FFB020'
+              : visualState === 'TECH_ACTIVE'
+                ? '#3AA0FF'
+                : '#334155';
+
+      roomsList.push({
+        room,
+        displayCode: getRoomDisplayCode(room.code),
+        detailLine: getRoomDetailLine(room),
+        borderHex,
+        isSelected: !readOnly && room.id === selectedRoomId,
+        labelWorldX: south.x,
+        labelWorldY: south.y - 4,
+        alertMeta,
+        pinWorldX: east.x - 8,
+        pinWorldY: east.y - 40,
+      });
+
+      const occupants = room.users ?? [];
+      if (occupants.length > 0) {
+        const spreadTargets = resolveSpreadRoomPositions(room, occupants);
+        for (const user of occupants) {
+          const target =
+            spreadTargets.get(user.id) ??
+            resolveRoomAvatarPosition(room, user.spawnSlotIndex, 0);
+          const pres = STATUS_PRESENTATION[user.status];
+          const changedAt = userUpdatedAt[user.id] ?? 0;
+          const isRecent = changedAt > 0 && nowMs - changedAt < RECENT_BUBBLE_WINDOW_MS;
+          const trimmedText = user.statusText?.trim() ?? '';
+          const showFull = (user.id === activeUserId || isRecent) && trimmedText.length > 0;
+
+          avatarsList.push({
+            user,
+            roomId: room.id,
+            firstName: user.name.trim().split(/\s+/)[0] ?? user.username,
+            accentHex: user.avatarConfig?.shirtColor ?? user.avatarColor,
+            statusGlyph: pres.glyph,
+            statusColorHex: pres.colorHex,
+            bubbleText: showFull
+              ? trimmedText.length > 40
+                ? `${trimmedText.slice(0, 39)}…`
+                : trimmedText
+              : null,
+            fallbackWorldX: target.isoPos.x,
+            fallbackWorldY: target.isoPos.y,
+          });
+        }
+      }
+    }
+
+    return { blockOverlays: blocksList, roomOverlays: roomsList, avatarOverlays: avatarsList };
+  }, [floor, visibleRooms, handoffs, selectedRoomId, activeUserId, userUpdatedAt, readOnly]);
+
+  const blockOverlaysRef = useRef(blockOverlays);
+  const roomOverlaysRef = useRef(roomOverlays);
+  const avatarOverlaysRef = useRef(avatarOverlays);
+  blockOverlaysRef.current = blockOverlays;
+  roomOverlaysRef.current = roomOverlays;
+  avatarOverlaysRef.current = avatarOverlays;
+
+  /**
+   * Projeta coordenadas do mundo isométrico para coordenadas de tela (CSS pixels)
+   * aplicando translate3d diretamente no DOM a 60fps + declutter em pixels reais de tela.
+   */
+  const syncOverlayPositions = useCallback(() => {
+    const world = worldRef.current;
+    if (!world) return;
+
+    const camX = world.position.x;
+    const camY = world.position.y;
+    const scale = world.scale.x || 1;
+
+    // Atualiza LOD somente quando cruza o limiar de zoom próximo
+    const nextClose = scale > CLOSE_ZOOM_THRESHOLD;
+    if (nextClose !== isCloseZoomRef.current) {
+      isCloseZoomRef.current = nextClose;
+      setIsCloseZoom(nextClose);
+    }
+
+    // 0. Etiquetas discretas de setor/bloco (PRÉDIO A, PRÉDIO E · APOIO TI, PRÉDIO F, etc.)
+    for (const block of blockOverlaysRef.current) {
+      const el = blockLabelElsRef.current.get(block.block);
+      if (el) {
+        const bx = Math.round(camX + block.labelWorldX * scale);
+        const by = Math.round(camY + block.labelWorldY * scale);
+        el.style.transform = `translate3d(${bx}px, ${by}px, 0) translate(-50%, -100%)`;
+      }
+    }
+
+    // 1. Etiquetas de sala + pins de alerta
+    for (const item of roomOverlaysRef.current) {
+      const labelEl = roomLabelElsRef.current.get(item.room.id);
+      if (labelEl) {
+        const sx = Math.round(camX + item.labelWorldX * scale);
+        const sy = Math.round(camY + item.labelWorldY * scale);
+        labelEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -50%)`;
+      }
+
+      if (item.alertMeta.kind === 'OPEN') {
+        const pinEl = alertPinElsRef.current.get(item.room.id);
+        if (pinEl) {
+          const px = Math.round(camX + item.pinWorldX * scale);
+          const py = Math.round(camY + item.pinWorldY * scale);
+          pinEl.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -100%)`;
+        }
+      }
+    }
+
+    // 2. Balões e nameplates dos técnicos com declutter em pixels reais de tela
+    const liveAnchors = avatarManagerRef.current?.getLiveAnchors();
+    const projectedAvatars = avatarOverlaysRef.current.map((av) => {
+      const live = liveAnchors?.get(av.user.id);
+      const wx = live ? live.worldX : av.fallbackWorldX;
+      const wy = live ? live.worldY : av.fallbackWorldY;
+      // Posiciona acima da cabeça do sprite (altura visual ~64px * 1.1 * scale)
+      const headClearancePx = Math.max(42, Math.round(64 * scale));
+      return {
+        av,
+        sx: camX + wx * scale,
+        sy: camY + wy * scale - headClearancePx,
+      };
+    });
+
+    // Ordena de baixo para cima: técnico mais à frente fica próximo à cabeça; o de trás sobe se colidir
+    projectedAvatars.sort((a, b) => b.sy - a.sy || a.sx - b.sx);
+
+    const occupiedBoxes: Array<{
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }> = [];
+
+    for (const item of projectedAvatars) {
+      const el = avatarLabelElsRef.current.get(item.av.user.id);
+      if (!el) continue;
+
+      const hasBubble = Boolean(item.av.bubbleText);
+      const halfW = hasBubble ? 104 : 46;
+      const boxH = hasBubble ? 52 : 24;
+      let lift = 0;
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const bottom = item.sy - lift;
+        const top = bottom - boxH;
+        const left = item.sx - halfW;
+        const right = item.sx + halfW;
+
+        const collides = occupiedBoxes.some(
+          (b) => left < b.right + 6 && right > b.left - 6 && top < b.bottom + 6 && bottom > b.top - 6,
+        );
+        if (!collides) break;
+        lift += 30;
+      }
+
+      const finalBottom = item.sy - lift;
+      occupiedBoxes.push({
+        left: item.sx - halfW,
+        right: item.sx + halfW,
+        top: finalBottom - boxH,
+        bottom: finalBottom,
+      });
+
+      el.style.transform = `translate3d(${Math.round(item.sx)}px, ${Math.round(finalBottom)}px, 0) translate(-50%, -100%)`;
+    }
+  }, []);
+
+  const syncOverlayPositionsRef = useRef(syncOverlayPositions);
+  syncOverlayPositionsRef.current = syncOverlayPositions;
 
   const computeIdealCamera = (focusRoom?: RoomDTO | null) => {
     const app = appRef.current;
     const currentFloor = floorRef.current;
+    const rooms = visibleRoomsRef.current;
     if (!app || !currentFloor) return null;
 
     const width = app.screen.width;
     const height = app.screen.height;
     if (width <= 0 || height <= 0) return null;
 
-    const bounds = computeFloorIsoBounds(currentFloor);
+    const narrowViewport = width < 640;
+    const bounds = computeRoomsIsoBounds(
+      rooms,
+      currentFloor.gridCols,
+      currentFloor.gridRows,
+      narrowViewport,
+    );
     const contentWidth = Math.max(1, bounds.maxX - bounds.minX);
     const contentHeight = Math.max(1, bounds.maxY - bounds.minY);
-    const padX = width < 480 ? 12 : readOnly ? 20 : 24;
-    const padY = height < 360 ? 10 : readOnly ? 16 : 20;
+    const padX = narrowViewport ? 18 : readOnly ? 20 : 24;
+    const padY = height < 360 ? 14 : readOnly ? 16 : 20;
 
     const fitScale = Math.min(
       (width - padX * 2) / contentWidth,
       (height - padY * 2) / contentHeight,
     );
-    const clampedFit = Math.max(0.38, Math.min(1.65, fitScale));
+    const clampedFit = Math.max(0.32, Math.min(1.65, fitScale));
 
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
 
     if (focusRoom && !readOnly) {
       const roomCenter = getRoomCenterIso(focusRoom);
-      const focusScale = Math.min(1.55, Math.max(clampedFit, clampedFit * 1.12));
-      // Combina centro do andar com leve deslocamento suave para a sala selecionada (contexto preservado)
-      const targetIsoX = centerX * 0.55 + roomCenter.x * 0.45;
-      const targetIsoY = centerY * 0.55 + roomCenter.y * 0.45;
+      const focusScale = Math.min(1.55, Math.max(clampedFit, Math.min(1.22, clampedFit * 1.15)));
+      const targetIsoX = narrowViewport ? roomCenter.x : centerX * 0.25 + roomCenter.x * 0.75;
+      const targetIsoY = narrowViewport ? roomCenter.y : centerY * 0.25 + roomCenter.y * 0.75;
+      // Sobe levemente o foco no mobile para a pílula inferior nunca cobrir o avatar
+      const verticalLift = narrowViewport ? -18 : 0;
       return {
         scale: focusScale,
         x: Math.round(width / 2 - targetIsoX * focusScale),
-        y: Math.round(height / 2 - targetIsoY * focusScale),
+        y: Math.round(height / 2 + verticalLift - targetIsoY * focusScale),
       };
     }
 
@@ -151,10 +458,7 @@ export function IsometricFloorMap({
     world.scale.set(scale);
     world.position.set(Math.round(x), Math.round(y));
     cameraScaleRef.current = scale;
-
-    for (const handle of roomHandlesRef.current) {
-      updateRoomLabelScaleAndLod(handle, scale);
-    }
+    syncOverlayPositionsRef.current();
   };
 
   const animateCameraTo = (targetX: number, targetY: number, targetScale: number) => {
@@ -198,7 +502,12 @@ export function IsometricFloorMap({
     const app = appRef.current;
     const currentFloor = floorRef.current;
     if (!app || !currentFloor) return;
-    const bounds = computeFloorIsoBounds(currentFloor);
+    const bounds = computeRoomsIsoBounds(
+      visibleRoomsRef.current,
+      currentFloor.gridCols,
+      currentFloor.gridRows,
+      app.screen.width < 640,
+    );
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
     const scale = cameraScaleRef.current;
@@ -239,7 +548,7 @@ export function IsometricFloorMap({
       await app.init({
         resizeTo: containerEl,
         background: backgroundHex,
-        antialias: false,
+        antialias: true,
         roundPixels: true,
         resolution: Math.min(window.devicePixelRatio || 1, 2),
         autoDensity: true,
@@ -254,7 +563,6 @@ export function IsometricFloorMap({
       app.canvas.style.display = 'block';
       app.canvas.style.width = '100%';
       app.canvas.style.height = '100%';
-      app.canvas.style.imageRendering = 'pixelated';
       containerEl.appendChild(app.canvas);
 
       const world = new Container();
@@ -268,6 +576,17 @@ export function IsometricFloorMap({
 
       world.addChild(roomLayer, rippleLayer);
       app.stage.addChild(world);
+
+      // Clicar no fundo vazio do mapa limpa a sala selecionada imediatamente
+      if (!readOnly) {
+        app.stage.eventMode = 'static';
+        app.stage.hitArea = app.screen;
+        app.stage.on('pointertap', () => {
+          if (!didDragRef.current) {
+            onBackgroundClickRef.current?.();
+          }
+        });
+      }
 
       appRef.current = app;
       worldRef.current = world;
@@ -289,14 +608,12 @@ export function IsometricFloorMap({
         );
       }
 
-      // Loop 60fps: seno suave ~1.8s para alertas OPEN, easing de câmera ~250ms, ripple no tile e avatares
       let elapsedSeconds = 0;
       app.ticker.add((ticker) => {
         const dt = Math.min(0.1, ticker.deltaMS / 1000);
         elapsedSeconds += dt;
 
         const reducedMotion = prefersReducedMotion();
-        // Seno suave de período ~1.8s (2*PI / 1.8 ≈ 3.49 rad/s) — sem piscar brusco
         const pulseWave01 = reducedMotion ? 0.9 : 0.5 + 0.5 * Math.sin(elapsedSeconds * 3.5);
 
         for (const handle of roomHandlesRef.current) {
@@ -309,7 +626,6 @@ export function IsometricFloorMap({
           }
         }
 
-        // Camera easing (~250ms)
         const tween = cameraTweenRef.current;
         if (tween.active) {
           tween.elapsed = Math.min(tween.duration, tween.elapsed + dt);
@@ -324,7 +640,6 @@ export function IsometricFloorMap({
           }
         }
 
-        // Tile click ripples
         if (ripplesRef.current.length > 0) {
           const remaining: ActiveRipple[] = [];
           for (const ripple of ripplesRef.current) {
@@ -362,6 +677,8 @@ export function IsometricFloorMap({
         }
 
         avatarManagerRef.current?.tick(dt, elapsedSeconds);
+        // Mantém o overlay HTML sincronizado a 60fps durante animações de avatares e câmera
+        syncOverlayPositionsRef.current();
       });
 
       setPixiReady(true);
@@ -369,18 +686,71 @@ export function IsometricFloorMap({
 
     void init();
 
-    // Pan e zoom no modo operacional
-    let isPointerDown = false;
+    const activePointers = new Map<number, { x: number; y: number }>();
     let isDragging = false;
+    let isPinching = false;
     let dragStartX = 0;
     let dragStartY = 0;
     let panOriginX = 0;
     let panOriginY = 0;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let pinchAnchorWorldX = 0;
+    let pinchAnchorWorldY = 0;
+
+    const getTwoPointers = (): [{ x: number; y: number }, { x: number; y: number }] | null => {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return null;
+      return [pts[0]!, pts[1]!];
+    };
+
+    const startPinchIfReady = () => {
+      const pair = getTwoPointers();
+      const world = worldRef.current;
+      if (!pair || !world) return;
+      const rect = containerEl.getBoundingClientRect();
+      const [p1, p2] = pair;
+      pinchStartDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      pinchStartScale = world.scale.x || cameraScaleRef.current || 1;
+      const midX = (p1.x + p2.x) / 2 - rect.left;
+      const midY = (p1.y + p2.y) / 2 - rect.top;
+      pinchAnchorWorldX = (midX - world.position.x) / pinchStartScale;
+      pinchAnchorWorldY = (midY - world.position.y) / pinchStartScale;
+      isPinching = true;
+      isDragging = false;
+      didDragRef.current = true;
+      cameraTweenRef.current.active = false;
+    };
+
+    const syncPanOffsetFromWorld = (worldX: number, worldY: number, scale: number) => {
+      const currentApp = appRef.current;
+      const currentFloor = floorRef.current;
+      if (!currentApp || !currentFloor) return;
+      const bounds = computeRoomsIsoBounds(
+        visibleRoomsRef.current,
+        currentFloor.gridCols,
+        currentFloor.gridRows,
+        currentApp.screen.width < 640,
+      );
+      const centerX = (bounds.minX + bounds.maxX) / 2;
+      const centerY = (bounds.minY + bounds.maxY) / 2;
+      panOffsetRef.current = {
+        x: worldX - (currentApp.screen.width / 2 - centerX * scale),
+        y: worldY - (currentApp.screen.height / 2 - centerY * scale),
+      };
+    };
 
     const handlePointerDown = (ev: PointerEvent) => {
       if (readOnly) return;
-      isPointerDown = true;
+      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+      if (activePointers.size >= 2) {
+        startPinchIfReady();
+        return;
+      }
+
       isDragging = false;
+      isPinching = false;
       dragStartX = ev.clientX;
       dragStartY = ev.clientY;
       panOriginX = panOffsetRef.current.x;
@@ -388,7 +758,37 @@ export function IsometricFloorMap({
     };
 
     const handlePointerMove = (ev: PointerEvent) => {
-      if (!isPointerDown || readOnly) return;
+      if (readOnly || !activePointers.has(ev.pointerId)) return;
+      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+      if (activePointers.size >= 2) {
+        if (!isPinching) {
+          startPinchIfReady();
+          return;
+        }
+        const pair = getTwoPointers();
+        if (!pair) return;
+        const rect = containerEl.getBoundingClientRect();
+        const [p1, p2] = pair;
+        const curDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const curMidX = (p1.x + p2.x) / 2 - rect.left;
+        const curMidY = (p1.y + p2.y) / 2 - rect.top;
+
+        const nextScale = Math.max(
+          0.35,
+          Math.min(2.2, pinchStartScale * (curDist / pinchStartDist)),
+        );
+        const nextX = curMidX - pinchAnchorWorldX * nextScale;
+        const nextY = curMidY - pinchAnchorWorldY * nextScale;
+
+        cameraTweenRef.current.active = false;
+        applyCameraImmediate(nextX, nextY, nextScale);
+        syncPanOffsetFromWorld(nextX, nextY, nextScale);
+        return;
+      }
+
+      if (isPinching) return;
+
       const dx = ev.clientX - dragStartX;
       const dy = ev.clientY - dragStartY;
       if (Math.hypot(dx, dy) > 6) {
@@ -404,12 +804,28 @@ export function IsometricFloorMap({
       }
     };
 
-    const handlePointerUp = () => {
-      isPointerDown = false;
-      setTimeout(() => {
+    const handlePointerUp = (ev: PointerEvent) => {
+      activePointers.delete(ev.pointerId);
+
+      if (activePointers.size === 1) {
+        // Transição suave de pinça (2 dedos) para arraste com o dedo restante
+        const remaining = Array.from(activePointers.values())[0]!;
+        isPinching = false;
         isDragging = false;
-        didDragRef.current = false;
-      }, 50);
+        dragStartX = remaining.x;
+        dragStartY = remaining.y;
+        panOriginX = panOffsetRef.current.x;
+        panOriginY = panOffsetRef.current.y;
+        return;
+      }
+
+      if (activePointers.size === 0) {
+        isPinching = false;
+        setTimeout(() => {
+          isDragging = false;
+          didDragRef.current = false;
+        }, 60);
+      }
     };
 
     const handleWheel = (ev: WheelEvent) => {
@@ -422,11 +838,15 @@ export function IsometricFloorMap({
     containerEl.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     containerEl.addEventListener('wheel', handleWheel, { passive: false });
 
     const resizeObserver = new ResizeObserver(() => {
       if (appRef.current) {
         appRef.current.resize();
+        if (!readOnly) {
+          appRef.current.stage.hitArea = appRef.current.screen;
+        }
         fitCameraToFloor(true, false);
       }
     });
@@ -438,6 +858,7 @@ export function IsometricFloorMap({
       containerEl.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       containerEl.removeEventListener('wheel', handleWheel);
 
       roomHandlesRef.current = [];
@@ -456,7 +877,7 @@ export function IsometricFloorMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backgroundHex, readOnly]);
 
-  // Re-renderiza o andar e sincroniza avatares sempre que os dados mudam
+  // Re-renderiza as ilhas/salas visíveis e sincroniza avatares sempre que os dados mudam
   useEffect(() => {
     if (!pixiReady || !roomLayerRef.current || !floor) return;
 
@@ -466,14 +887,12 @@ export function IsometricFloorMap({
       child.destroy({ children: true });
     }
 
-    const platform = drawFloorPlatform(floor);
+    const platform = drawFloorPlatform(visibleRooms);
     roomLayer.addChild(platform);
 
     const alertMap = buildRoomAlertMap(handoffs);
-    const hasSelectionOnFloor =
-      !readOnly && selectedRoomId !== null && floor.rooms.some((r) => r.id === selectedRoomId);
 
-    const sortedRooms = [...floor.rooms].sort(
+    const sortedRooms = [...visibleRooms].sort(
       (a, b) => a.isoX + a.isoY - (b.isoX + b.isoY),
     );
 
@@ -487,8 +906,7 @@ export function IsometricFloorMap({
       };
       const handle = buildRoomVisual(room, {
         alertMeta,
-        isSelected: room.id === selectedRoomId,
-        hasSelectionOnFloor,
+        isSelected: !readOnly && room.id === selectedRoomId,
         readOnly,
         onSelect: (clickedRoom) => {
           if (didDragRef.current) return;
@@ -496,21 +914,22 @@ export function IsometricFloorMap({
           onRoomClickRef.current?.(clickedRoom);
         },
       });
-      updateRoomLabelScaleAndLod(handle, cameraScaleRef.current);
       handles.push(handle);
       roomLayer.addChild(handle.container);
     }
 
     roomHandlesRef.current = handles;
-    avatarManagerRef.current?.sync(
-      floor.rooms,
-      activeUserId,
-      userUpdatedAt,
-      hasSelectionOnFloor ? selectedRoomId : null,
-    );
-  }, [pixiReady, floor, handoffs, selectedRoomId, activeUserId, userUpdatedAt, readOnly]);
+    avatarManagerRef.current?.sync(visibleRooms, activeUserId);
+    syncOverlayPositions();
+  }, [pixiReady, floor, visibleRooms, handoffs, selectedRoomId, activeUserId, readOnly, syncOverlayPositions]);
 
-  // Ajusta câmera ao trocar de andar ou terminar inicialização
+  // Re-sincroniza overlay sempre que os elementos React do overlay forem montados/atualizados
+  useEffect(() => {
+    if (pixiReady) {
+      syncOverlayPositions();
+    }
+  }, [pixiReady, blockOverlays, roomOverlays, avatarOverlays, isCloseZoom, syncOverlayPositions]);
+
   const floorId = floor?.id ?? null;
   useEffect(() => {
     if (pixiReady && floorId) {
@@ -519,11 +938,18 @@ export function IsometricFloorMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pixiReady, floorId]);
 
-  // Easing de câmera (~250ms) ao focar ou desfocar uma sala no modo operacional
+  // Enquadra suavemente ao trocar o filtro de prédio
+  useEffect(() => {
+    if (pixiReady && floorId) {
+      fitCameraToFloor(true, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildingFilterId]);
+
   useEffect(() => {
     if (!pixiReady || !floor || readOnly) return;
     const focusRoom = selectedRoomId
-      ? floor.rooms.find((r) => r.id === selectedRoomId) ?? null
+      ? visibleRooms.find((r) => r.id === selectedRoomId) ?? null
       : null;
     const ideal = computeIdealCamera(focusRoom);
     if (ideal) {
@@ -538,7 +964,129 @@ export function IsometricFloorMap({
       className="relative h-full w-full overflow-hidden rounded-[4px] border-2 border-line"
       style={{ backgroundColor: backgroundHex }}
     >
+      {/* Canvas WebGL PixiJS v8 */}
       <div ref={hostRef} className="h-full w-full touch-none select-none" />
+
+      {/* Camada HTML/CSS screen-space nítida (fontes nativas sem borrado/serrilhado) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
+        {/* 0. Etiquetas discretas de setor/bloco próximas a cada ilha de salas */}
+        {blockOverlays.map((block) => {
+          const normBlock = block.block.toLowerCase();
+          const isTiBlock = normBlock.includes('apoio ti');
+          const isProvisionalBlock = normBlock.includes('a definir');
+          return (
+            <div
+              key={`block-label-${block.block}`}
+              ref={(el) => {
+                if (el) blockLabelElsRef.current.set(block.block, el);
+                else blockLabelElsRef.current.delete(block.block);
+              }}
+              className="absolute top-0 left-0 will-change-transform"
+            >
+              <span
+                className={`font-display inline-block whitespace-nowrap rounded-[2px] border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                  isTiBlock
+                    ? 'border-accent/80 bg-ink-950 text-accent'
+                    : isProvisionalBlock
+                      ? 'border-dashed border-warn bg-ink-950 text-warn'
+                      : 'border-line bg-ink-950/95 text-slate-300'
+                }`}
+              >
+                {block.block}
+              </span>
+            </div>
+          );
+        })}
+
+        {/* 1. Etiquetas das salas (100% opacas; sala selecionada recebe destaque luminoso) */}
+        {roomOverlays.map((item) => (
+          <div
+            key={`room-label-${item.room.id}`}
+            ref={(el) => {
+              if (el) roomLabelElsRef.current.set(item.room.id, el);
+              else roomLabelElsRef.current.delete(item.room.id);
+            }}
+            className="absolute top-0 left-0 will-change-transform"
+          >
+            <div
+              className={`rounded-[3px] px-2 py-0.5 text-center ${
+                item.isSelected
+                  ? 'border-2 border-sky-400 bg-ink-800 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                  : 'border bg-ink-950 shadow-[2px_2px_0px_#04070D]'
+              }`}
+              style={item.isSelected ? undefined : { borderColor: item.borderHex }}
+            >
+              <div className="font-mono-num whitespace-nowrap text-xs font-bold leading-tight text-slate-50">
+                {item.displayCode}
+              </div>
+              {isCloseZoom && (
+                <div className="mt-0.5 whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-300">
+                  {item.detailLine}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {/* 2. Pins de alerta (! 24m) com haste ancorada no canto da parede da sala (longe dos bonecos) */}
+        {roomOverlays
+          .filter((item) => item.alertMeta.kind === 'OPEN')
+          .map((item) => {
+            const age = item.alertMeta.oldestOpenCreatedAt
+              ? getHandoffAgeInfo(item.alertMeta.oldestOpenCreatedAt)
+              : null;
+            return (
+              <div
+                key={`alert-pin-${item.room.id}`}
+                ref={(el) => {
+                  if (el) alertPinElsRef.current.set(item.room.id, el);
+                  else alertPinElsRef.current.delete(item.room.id);
+                }}
+                className="absolute top-0 left-0 flex flex-col items-center will-change-transform"
+              >
+                <div className="font-mono-num whitespace-nowrap rounded-[3px] border border-ink-950 bg-alert px-2 py-0.5 text-[11px] font-bold leading-tight text-ink-950 shadow-[2px_2px_0px_#04070D]">
+                  ! {age ? age.label : ''}
+                </div>
+                <div className="h-3.5 w-[2px] bg-alert shadow-[1px_0px_0px_#080C14]" />
+                <div className="h-2 w-2 rounded-full border border-ink-950 bg-alert" />
+              </div>
+            );
+          })}
+
+        {/* 3. Nameplates + Balões de status dos técnicos (com declutter em pixels reais de tela) */}
+        {avatarOverlays.map((av) => (
+          <div
+            key={`avatar-label-${av.user.id}`}
+            ref={(el) => {
+              if (el) avatarLabelElsRef.current.set(av.user.id, el);
+              else avatarLabelElsRef.current.delete(av.user.id);
+            }}
+            className="absolute top-0 left-0 flex flex-col items-center will-change-transform"
+          >
+            {av.bubbleText && (
+              <div className="relative mb-1.5 max-w-[200px] rounded-[3px] border border-line bg-slate-100 px-2 py-0.5 text-center text-[11px] font-semibold leading-tight text-ink-950 shadow-[2px_2px_0px_#04070D]">
+                <span className="block truncate">{av.bubbleText}</span>
+                <span className="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-line bg-slate-100" />
+              </div>
+            )}
+
+            <div
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] border bg-ink-950 px-2 py-0.5 shadow-[2px_2px_0px_#04070D]"
+              style={{ borderColor: av.accentHex }}
+            >
+              <span
+                className="text-[10px] font-bold leading-none"
+                style={{ color: av.statusColorHex }}
+              >
+                {av.statusGlyph}
+              </span>
+              <span className="font-display text-xs font-bold leading-tight text-slate-50">
+                {av.firstName}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
 
       {spriteError && (
         <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-[3px] border-2 border-warn bg-ink-900 px-2.5 py-1 text-xs text-warn">
@@ -562,7 +1110,7 @@ export function IsometricFloorMap({
                 title="Alternar comportamento ao tocar em uma sala"
               >
                 <MousePointerClick className="h-3.5 w-3.5" />
-                {clickToMoveEnabled ? 'Toque = mover e abrir' : 'Toque = só abrir'}
+                {clickToMoveEnabled ? 'Toque = mover' : 'Toque = selecionar'}
               </button>
             )}
           </div>
@@ -596,10 +1144,68 @@ export function IsometricFloorMap({
         </div>
       )}
 
-      {/* Legenda de estados do piso (cor + glifo) */}
+      {/* Pílula flutuante compacta da sala selecionada (exibida apenas em mobile/tablet; desktop já exibe a ficha na lateral) */}
+      {!readOnly &&
+        selectedRoomId &&
+        (() => {
+          const selectedOverlay = roomOverlays.find((r) => r.room.id === selectedRoomId);
+          if (!selectedOverlay) return null;
+          const sr = selectedOverlay.room;
+          const equipLabel = ROOM_EQUIPMENT_LABELS[sr.equipment];
+          const openAlerts = selectedOverlay.alertMeta.openCount;
+          const pendingPrep = sr.pendingPrepCount ?? 0;
+
+          return (
+            <div className="pointer-events-auto absolute inset-x-2.5 bottom-2.5 z-10 flex items-center justify-between gap-2 rounded-[4px] border-2 border-sky-400/80 bg-ink-950/95 px-2.5 py-2 shadow-[0_6px_18px_rgba(4,7,13,0.85)] backdrop-blur-xs md:hidden">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono-num text-xs font-bold text-white">
+                    {selectedOverlay.displayCode}
+                  </span>
+                  <span className="text-[11px] text-slate-300">
+                    · {equipLabel} · {sr.capacity} lug.
+                  </span>
+                  {openAlerts > 0 && (
+                    <span className="font-mono-num rounded-[2px] bg-alert px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+                      ! {openAlerts}
+                    </span>
+                  )}
+                  {pendingPrep > 0 && (
+                    <span className="font-mono-num rounded-[2px] bg-warn px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+                      ◆ TI
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onOpenRoomDetails && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRoomDetails(sr)}
+                    className="btn-hard inline-flex items-center gap-1 border-2 border-accent bg-accent px-2.5 py-1 text-[11px] font-bold text-ink-950 transition hover:bg-accent-strong"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Ver ficha da sala
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onBackgroundClickRef.current?.()}
+                  className="rounded-[3px] border border-line bg-ink-900 p-1 text-slate-400 transition hover:border-slate-400 hover:text-white"
+                  title="Limpar seleção"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* Legenda de estados do piso (oculta no mobile quando a pílula da sala está ativa) */}
       <div
-        className={`pointer-events-none absolute bottom-2.5 left-2.5 flex flex-wrap items-center gap-2.5 rounded-[3px] border-2 border-line bg-ink-950 px-2.5 py-1 ${
-          readOnly ? 'text-xs' : 'text-[11px]'
+        className={`pointer-events-none absolute bottom-2.5 left-2.5 flex-wrap items-center gap-2.5 rounded-[3px] border-2 border-line bg-ink-950 px-2.5 py-1 ${
+          readOnly ? 'flex text-xs' : selectedRoomId ? 'hidden text-[11px] md:flex' : 'flex text-[11px]'
         }`}
       >
         {(

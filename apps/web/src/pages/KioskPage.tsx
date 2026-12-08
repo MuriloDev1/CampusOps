@@ -610,7 +610,9 @@ export function KioskPage({ ops }: KioskPageProps) {
                       <MapPin className="h-3.5 w-3.5 shrink-0 text-accent" />
                       <span className="truncate">
                         {roomCode}
-                        {floorName ? ` · ${floorName.replace(' Andar', '')}` : ''}
+                        {floorName
+                          ? ` · ${floorName === 'Térreo' ? 'Térreo' : floorName.replace(' Andar', '')}`
+                          : ''}
                       </span>
                     </span>
                     <span className="font-mono-num shrink-0 text-xs text-slate-400">

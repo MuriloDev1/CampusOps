@@ -67,9 +67,22 @@ export const HANDOFF_INCLUDE = {
   },
 } satisfies Prisma.ShiftHandoffInclude;
 
+export const SCHEDULE_ROOM_SELECT = {
+  id: true,
+  code: true,
+  name: true,
+  floorId: true,
+  floor: {
+    select: {
+      number: true,
+      name: true,
+    },
+  },
+} satisfies Prisma.RoomSelect;
+
 export const SCHEDULE_INCLUDE = {
   room: {
-    select: ROOM_SUMMARY_SELECT,
+    select: SCHEDULE_ROOM_SELECT,
   },
   preparedBy: {
     select: USER_BADGE_SELECT,
@@ -250,6 +263,13 @@ export function toHandoffDTO(handoff: PrismaHandoffWithRelations): ShiftHandoffD
   };
 }
 
+function formatTimeLabel(date: Date): string {
+  return date.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function toScheduleEventDTO(event: PrismaScheduleWithRelations): ScheduleEventDTO {
   return {
     id: event.id,
@@ -265,10 +285,13 @@ export function toScheduleEventDTO(event: PrismaScheduleWithRelations): Schedule
           code: event.room.code,
           name: event.room.name,
           floorId: event.room.floorId,
+          floorNumber: event.room.floor.number,
+          floorName: event.room.floor.name,
         }
       : null,
     startsAt: event.startsAt.toISOString(),
     endsAt: event.endsAt.toISOString(),
+    timeRangeLabel: `${formatTimeLabel(event.startsAt)}–${formatTimeLabel(event.endsAt)}`,
     requiresTiPrep: event.requiresTiPrep,
     matchedKeywords: event.matchedKeywords,
     prepStatus: event.prepStatus as PrepStatus,

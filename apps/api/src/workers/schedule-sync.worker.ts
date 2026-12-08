@@ -22,6 +22,8 @@ export interface ScheduleSyncRunResult {
   count: number;
   syncedAt: string;
   error?: string;
+  portalOffline?: boolean;
+  status?: ScheduleSyncStatusDTO;
 }
 
 export class ScheduleSyncWorker {
@@ -59,8 +61,10 @@ export class ScheduleSyncWorker {
       intervalMs: this.config.intervalMs,
       lastAttemptAt: this.lastAttemptAt,
       lastSuccessAt: this.lastSuccessAt,
+      lastSyncAt: this.lastSuccessAt,
       lastError: this.lastError,
       lastSyncedCount: this.lastSyncedCount,
+      portalOffline: this.lastError !== null,
     };
   }
 
@@ -164,7 +168,13 @@ export class ScheduleSyncWorker {
           'Sincronização concluída sem novos agendamentos detectados; dados existentes preservados.',
         );
 
-        return { ok: true, count: 0, syncedAt };
+        return {
+          ok: true,
+          count: 0,
+          syncedAt,
+          portalOffline: false,
+          status: this.getStatus(),
+        };
       }
 
       const rooms = await this.prisma.room.findMany({
@@ -246,7 +256,13 @@ export class ScheduleSyncWorker {
         'Agenda sincronizada com sucesso via upsert idempotente.',
       );
 
-      return { ok: true, count: syncedCount, syncedAt };
+      return {
+        ok: true,
+        count: syncedCount,
+        syncedAt,
+        portalOffline: false,
+        status: this.getStatus(),
+      };
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Erro desconhecido ao sincronizar agenda';
@@ -262,6 +278,8 @@ export class ScheduleSyncWorker {
         count: 0,
         syncedAt: new Date().toISOString(),
         error: message,
+        portalOffline: true,
+        status: this.getStatus(),
       };
     } finally {
       this.running = false;

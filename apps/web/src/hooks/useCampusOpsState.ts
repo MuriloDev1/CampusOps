@@ -6,6 +6,7 @@ import {
   type CreateHandoffPayload,
   type FloorWithRoomsDTO,
   type ScheduleEventDTO,
+  type ScheduleSyncStatusDTO,
   type ShiftHandoffDTO,
   type TechnicianStatus,
   type UserDTO,
@@ -14,6 +15,7 @@ import {
 import {
   createShiftHandoff,
   fetchAppState,
+  fetchScheduleSyncStatus,
   moveTechnicianLocation,
   triggerScheduleSync,
   updateSchedulePrep,
@@ -209,6 +211,7 @@ export function useCampusOpsState() {
   const [error, setError] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('reconnecting');
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => Date.now());
+  const [scheduleSyncStatus, setScheduleSyncStatus] = useState<ScheduleSyncStatusDTO | null>(null);
   const [activeFloorNumber, setActiveFloorNumber] = useState<number>(1);
   const [activeUserId, setActiveUserIdState] = useState<string | null>(() => {
     try {
@@ -273,8 +276,14 @@ export function useCampusOpsState() {
   const refreshState = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const snapshot = await fetchAppState();
+      const [snapshot, syncStatus] = await Promise.all([
+        fetchAppState(),
+        fetchScheduleSyncStatus().catch(() => null),
+      ]);
       setState(snapshot);
+      if (syncStatus) {
+        setScheduleSyncStatus(syncStatus);
+      }
       setLastSyncedAt(Date.now());
       setError(null);
 
@@ -628,11 +637,25 @@ export function useCampusOpsState() {
     setBusyAction('schedule:sync');
     try {
       const res = await triggerScheduleSync();
+      if (res.status) {
+        setScheduleSyncStatus(res.status);
+      } else {
+        const freshStatus = await fetchScheduleSyncStatus().catch(() => null);
+        if (freshStatus) setScheduleSyncStatus(freshStatus);
+      }
+
       if (res.ok) {
         await refreshState(true);
-        showToast('info', `Agenda sincronizada (${res.count})`);
+        showToast(
+          'success',
+          res.count > 0
+            ? `Agenda sincronizada (${res.count} evento(s) importado(s))`
+            : 'Agenda sincronizada · nenhum evento novo no portal',
+        );
+      } else if (res.skipped) {
+        showToast('info', 'Sincronização já está em andamento');
       } else {
-        showToast('info', 'Agenda externa indisponível — dados locais mantidos');
+        showToast('info', 'Portal externo indisponível — agenda local preservada');
       }
     } catch {
       showToast('error', 'Falha ao sincronizar agenda');
@@ -647,6 +670,7 @@ export function useCampusOpsState() {
     error,
     connectionStatus,
     lastSyncedAt,
+    scheduleSyncStatus,
     activeFloorNumber,
     setActiveFloorNumber,
     activeFloor,

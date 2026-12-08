@@ -16,7 +16,8 @@
     "db:push": "npm run db:push --workspace=@campusops/api",
     "db:migrate": "npm run db:migrate --workspace=@campusops/api",
     "db:seed": "npm run db:seed --workspace=@campusops/api",
-    "db:studio": "npm run db:studio --workspace=@campusops/api"
+    "db:studio": "npm run db:studio --workspace=@campusops/api",
+    "import:occupancy": "npm run import:occupancy --workspace=@campusops/api"
   },
   "engines": {
     "node": ">=20.0.0"

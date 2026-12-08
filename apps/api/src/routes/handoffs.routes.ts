@@ -15,7 +15,7 @@ const listHandoffsQuerySchema = z.object({
     .enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'ACTIVE', 'ALL'])
     .optional(),
   roomId: z.string().min(1).optional(),
-  floorNumber: z.coerce.number().int().min(1).optional(),
+  floorNumber: z.coerce.number().int().min(0).optional(),
 });
 
 const createHandoffBodySchema = z.object({

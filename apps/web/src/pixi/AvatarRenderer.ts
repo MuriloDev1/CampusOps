@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite, Text, Texture, TextureStyle } from 'pixi.js';
+import { Container, Graphics, Sprite, Texture, TextureStyle } from 'pixi.js';
 import {
   buildDefaultAvatarConfig,
   type AvatarConfig,
@@ -12,13 +12,13 @@ import {
   hexToNumber,
   pickDirectionSprite,
   resolveRoomAvatarPosition,
+  resolveSpreadRoomPositions,
   type SpriteDirection,
 } from './iso.js';
 
 TextureStyle.defaultOptions.scaleMode = 'nearest';
 
 const SPRITE_SIZE = 64;
-const RECENT_BUBBLE_WINDOW_MS = 10 * 60 * 1000; // 10 minutos
 
 export type BaseSpriteImageMap = Record<SpriteDirection, HTMLImageElement>;
 
@@ -70,13 +70,64 @@ function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
 }
 
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h: number;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) {
+    const v = clampByte(l * 255);
+    return [v, v, v];
+  }
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    clampByte(hue2rgb(p, q, h + 1 / 3) * 255),
+    clampByte(hue2rgb(p, q, h) * 255),
+    clampByte(hue2rgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+/**
+ * Sombreamento fiel à swatch: ajusta apenas a luminosidade em HSL, preservando matiz e saturação.
+ * (A versão anterior misturava com branco e deixava o cabelo preto cinza/desbotado.)
+ * factor > 1 = realce sutil (menor em cores escuras); factor < 1 = sombra relativa.
+ */
 function shadeHex(hex: string, factor: number): string {
   const [r, g, b] = hexToRgb(hex);
-  const apply = (c: number) =>
-    factor >= 1
-      ? clampByte(c + (255 - c) * (factor - 1))
-      : clampByte(c * factor);
-  return `rgb(${apply(r)}, ${apply(g)}, ${apply(b)})`;
+  const [h, s, l] = rgbToHsl(r, g, b);
+  let nextL: number;
+  if (factor >= 1) {
+    // Cores muito escuras recebem realce mínimo para continuarem lendo como "preto"
+    const lift = (factor - 1) * (l < 0.2 ? 0.22 : 0.45);
+    nextL = Math.min(0.95, l + lift);
+  } else {
+    nextL = Math.max(0, l * factor);
+  }
+  const [nr, ng, nb] = hslToRgb(h, s, nextL);
+  return `rgb(${nr}, ${ng}, ${nb})`;
 }
 
 function createPixelCanvas(): HTMLCanvasElement {
@@ -495,11 +546,11 @@ function getHairLayerCanvas(
   }
 
   const palette: Record<string, string> = {
-    '#': '#14110F',
+    '#': '#0A0B0E',
     H: hairColor,
     C: hairColor,
-    L: shadeHex(hairColor, 1.3),
-    D: shadeHex(hairColor, 0.72),
+    L: shadeHex(hairColor, 1.25),
+    D: shadeHex(hairColor, 0.68),
     A: '#F8FAFC',
     T: '#F59E0B',
   };
@@ -669,8 +720,6 @@ interface AvatarNode {
   glassesSprite: Sprite;
   baseRing: Graphics;
   activeRing: Graphics;
-  namePlate: Container;
-  bubble: Container;
   config: AvatarConfig;
   currentX: number;
   currentY: number;
@@ -685,104 +734,15 @@ interface AvatarNode {
   lastSignature: string;
 }
 
+export interface LiveAvatarAnchor {
+  userId: string;
+  worldX: number;
+  worldY: number;
+  roomId: string | null;
+}
+
 function getEffectiveConfig(user: UserSummaryDTO): AvatarConfig {
   return user.avatarConfig ?? buildDefaultAvatarConfig(user.avatarColor);
-}
-
-function createNamePlate(
-  user: UserSummaryDTO,
-  accentHex: string,
-  verticalOffset = 0,
-): Container {
-  const wrapper = new Container();
-  const firstName = user.name.trim().split(/\s+/)[0] ?? user.username;
-  const presentation = STATUS_PRESENTATION[user.status];
-  const statusColor = hexToNumber(presentation.colorHex);
-  const accentColor = hexToNumber(accentHex);
-
-  const glyphText = new Text({
-    text: presentation.glyph,
-    style: {
-      fontFamily: 'IBM Plex Sans, system-ui, sans-serif',
-      fontSize: 10,
-      fontWeight: '700',
-      fill: statusColor,
-    },
-  });
-  glyphText.anchor.set(0, 0.5);
-  glyphText.roundPixels = true;
-
-  const nameText = new Text({
-    text: firstName,
-    style: {
-      fontFamily: 'Chakra Petch, system-ui, sans-serif',
-      fontSize: 11,
-      fontWeight: '700',
-      fill: 0xf1f5f9,
-    },
-  });
-  nameText.anchor.set(0, 0.5);
-  nameText.roundPixels = true;
-
-  const paddingX = 7;
-  const glyphWidth = 12;
-  const width = Math.max(48, nameText.width + paddingX * 2 + glyphWidth);
-  const height = 20;
-
-  const bg = new Graphics();
-  bg.roundRect(-width / 2, -height / 2, width, height, 3)
-    .fill({ color: 0x080c14, alpha: 0.96 })
-    .stroke({ width: 1.5, color: accentColor, alpha: 0.95 });
-
-  glyphText.position.set(-width / 2 + 6, 0);
-  nameText.position.set(-width / 2 + 18, 0);
-  wrapper.addChild(bg, glyphText, nameText);
-  wrapper.position.set(0, -70 - verticalOffset);
-
-  return wrapper;
-}
-
-function createStatusBubble(
-  statusText: string | null,
-  showFullBubble: boolean,
-  verticalOffset = 0,
-): Container {
-  const wrapper = new Container();
-  const trimmed = statusText?.trim() ?? '';
-  if (!showFullBubble || !trimmed) {
-    wrapper.visible = false;
-    return wrapper;
-  }
-
-  const display = trimmed.length > 40 ? `${trimmed.slice(0, 39)}…` : trimmed;
-  const bubbleText = new Text({
-    text: display,
-    style: {
-      fontFamily: 'IBM Plex Sans, system-ui, sans-serif',
-      fontSize: 10,
-      fontWeight: '600',
-      fill: 0x080c14,
-    },
-  });
-  bubbleText.anchor.set(0.5, 0.5);
-  bubbleText.roundPixels = true;
-
-  const width = Math.min(210, Math.max(52, bubbleText.width + 14));
-  const height = 20;
-
-  const bg = new Graphics();
-  bg.roundRect(-width / 2, -height / 2, width, height, 3)
-    .fill({ color: 0xf1f5f9, alpha: 1 })
-    .stroke({ width: 1.5, color: 0x2a3a52 });
-
-  bg.poly([-4, height / 2 - 1, 4, height / 2 - 1, 0, height / 2 + 4]).fill({
-    color: 0xf1f5f9,
-    alpha: 1,
-  });
-
-  wrapper.addChild(bg, bubbleText);
-  wrapper.position.set(0, -94 - verticalOffset);
-  return wrapper;
 }
 
 export class AvatarLayerManager {
@@ -797,130 +757,94 @@ export class AvatarLayerManager {
     this.container.sortableChildren = true;
   }
 
+  public getLiveAnchors(): Map<string, LiveAvatarAnchor> {
+    const map = new Map<string, LiveAvatarAnchor>();
+    for (const node of this.nodes.values()) {
+      map.set(node.userId, {
+        userId: node.userId,
+        worldX: node.currentX,
+        worldY: node.currentY + node.characterContainer.y,
+        roomId: node.lastRoomId,
+      });
+    }
+    return map;
+  }
+
   public sync(
     rooms: RoomDTO[],
     activeUserId: string | null,
-    userUpdatedAt: Record<string, number> = {},
-    selectedRoomId: string | null = null,
   ): void {
     const visibleUserIds = new Set<string>();
-    const nowMs = Date.now();
-
-    // Primeiro coleta todas as posições para aplicar declutter vertical simples
-    const placements: Array<{
-      room: RoomDTO;
-      user: UserSummaryDTO;
-      target: ReturnType<typeof resolveRoomAvatarPosition>;
-    }> = [];
 
     for (const room of rooms) {
       const occupants = room.users ?? [];
-      const slotUsageCount = new Map<number, number>();
+      if (occupants.length === 0) continue;
 
+      const spreadTargets = resolveSpreadRoomPositions(room, occupants);
       for (const user of occupants) {
         visibleUserIds.add(user.id);
-        const used = slotUsageCount.get(user.spawnSlotIndex) ?? 0;
-        slotUsageCount.set(user.spawnSlotIndex, used + 1);
-        const target = resolveRoomAvatarPosition(room, user.spawnSlotIndex, used);
-        placements.push({ room, user, target });
-      }
-    }
+        const target =
+          spreadTargets.get(user.id) ??
+          resolveRoomAvatarPosition(room, user.spawnSlotIndex, 0);
+        const cfg = getEffectiveConfig(user);
 
-    // Declutter vertical: se dois avatares estiverem próximos, desloca o rótulo verticalmente
-    const verticalOffsetByUser = new Map<string, number>();
-    const placedLabels: Array<{ x: number; y: number; level: number }> = [];
-    for (const item of placements) {
-      let level = 0;
-      for (const other of placedLabels) {
-        if (
-          Math.abs(other.x - item.target.isoPos.x) < 56 &&
-          Math.abs(other.y - item.target.isoPos.y) < 34 &&
-          other.level === level
-        ) {
-          level += 1;
+        const signature = [
+          user.status,
+          user.avatarColor,
+          cfg.skinTone,
+          cfg.shirtColor,
+          cfg.hairStyle,
+          cfg.hairColor,
+          cfg.glasses ? '1' : '0',
+          user.id === activeUserId ? 'active' : '',
+        ].join('|');
+
+        const existing = this.nodes.get(user.id);
+        if (!existing) {
+          const node = this.createNode(
+            user,
+            cfg,
+            target.isoPos.x,
+            target.isoPos.y,
+            target.zIndex,
+            activeUserId,
+            signature,
+          );
+          node.container.alpha = 1;
+          this.nodes.set(user.id, node);
+          this.container.addChild(node.container);
+          continue;
         }
+
+        if (existing.lastSignature !== signature) {
+          existing.config = cfg;
+          this.refreshNodeAppearance(existing, user, cfg, activeUserId);
+          existing.lastSignature = signature;
+        }
+
+        existing.container.alpha = 1;
+
+        const dx = target.isoPos.x - existing.targetX;
+        const dy = target.isoPos.y - existing.targetY;
+        const distance = Math.hypot(dx, dy);
+
+        if (distance > 1.5) {
+          existing.startX = existing.currentX;
+          existing.startY = existing.currentY;
+          existing.targetX = target.isoPos.x;
+          existing.targetY = target.isoPos.y;
+          existing.animElapsed = 0;
+          existing.animDuration = existing.lastRoomId === room.id ? 0.24 : 0.36;
+          existing.facing = pickDirectionSprite(
+            target.isoPos.x - existing.currentX,
+            target.isoPos.y - existing.currentY,
+          );
+          this.applyLayeredTextures(existing, existing.facing);
+        }
+
+        existing.lastRoomId = room.id;
+        existing.container.zIndex = target.zIndex;
       }
-      placedLabels.push({ x: item.target.isoPos.x, y: item.target.isoPos.y, level });
-      verticalOffsetByUser.set(item.user.id, level * 22);
-    }
-
-    for (const { room, user, target } of placements) {
-      const cfg = getEffectiveConfig(user);
-      const changedAt = userUpdatedAt[user.id] ?? 0;
-      const isRecentlyChanged = changedAt > 0 && nowMs - changedAt < RECENT_BUBBLE_WINDOW_MS;
-      const showFullBubble = user.id === activeUserId || isRecentlyChanged;
-      const verticalOffset = verticalOffsetByUser.get(user.id) ?? 0;
-      const isDimmed = selectedRoomId !== null && room.id !== selectedRoomId;
-
-      const signature = [
-        user.name,
-        user.status,
-        user.statusText ?? '',
-        user.avatarColor,
-        cfg.skinTone,
-        cfg.shirtColor,
-        cfg.hairStyle,
-        cfg.hairColor,
-        cfg.glasses ? '1' : '0',
-        user.id === activeUserId ? 'active' : '',
-        showFullBubble ? 'bubble1' : 'bubble0',
-        String(verticalOffset),
-      ].join('|');
-
-      const existing = this.nodes.get(user.id);
-      if (!existing) {
-        const node = this.createNode(
-          user,
-          cfg,
-          target.isoPos.x,
-          target.isoPos.y,
-          target.zIndex,
-          activeUserId,
-          showFullBubble,
-          verticalOffset,
-          signature,
-        );
-        node.container.alpha = isDimmed ? 0.45 : 1;
-        this.nodes.set(user.id, node);
-        this.container.addChild(node.container);
-        continue;
-      }
-
-      if (existing.lastSignature !== signature) {
-        existing.config = cfg;
-        this.refreshNodeAppearance(
-          existing,
-          user,
-          cfg,
-          activeUserId,
-          showFullBubble,
-          verticalOffset,
-        );
-        existing.lastSignature = signature;
-      }
-
-      existing.container.alpha = isDimmed ? 0.45 : 1;
-
-      const dx = target.isoPos.x - existing.targetX;
-      const dy = target.isoPos.y - existing.targetY;
-      const distance = Math.hypot(dx, dy);
-
-      if (distance > 1.5) {
-        existing.startX = existing.currentX;
-        existing.startY = existing.currentY;
-        existing.targetX = target.isoPos.x;
-        existing.targetY = target.isoPos.y;
-        existing.animElapsed = 0;
-        existing.animDuration = existing.lastRoomId === room.id ? 0.24 : 0.36;
-        existing.facing = pickDirectionSprite(
-          target.isoPos.x - existing.currentX,
-          target.isoPos.y - existing.currentY,
-        );
-        this.applyLayeredTextures(existing, existing.facing);
-      }
-
-      existing.lastRoomId = room.id;
-      existing.container.zIndex = target.zIndex;
     }
 
     for (const [userId, node] of this.nodes.entries()) {
@@ -1005,8 +929,6 @@ export class AvatarLayerManager {
     y: number,
     zIndex: number,
     activeUserId: string | null,
-    showFullBubble: boolean,
-    verticalOffset: number,
     signature: string,
   ): AvatarNode {
     const container = new Container();
@@ -1026,10 +948,7 @@ export class AvatarLayerManager {
 
     characterContainer.addChild(baseSprite, hairSprite, glassesSprite);
 
-    const namePlate = createNamePlate(user, config.shirtColor, verticalOffset);
-    const bubble = createStatusBubble(user.statusText, showFullBubble, verticalOffset);
-
-    container.addChild(activeRing, baseRing, characterContainer, namePlate, bubble);
+    container.addChild(activeRing, baseRing, characterContainer);
 
     const node: AvatarNode = {
       userId: user.id,
@@ -1040,8 +959,6 @@ export class AvatarLayerManager {
       glassesSprite,
       baseRing,
       activeRing,
-      namePlate,
-      bubble,
       config,
       currentX: x,
       currentY: y,
@@ -1097,21 +1014,9 @@ export class AvatarLayerManager {
     user: UserSummaryDTO,
     config: AvatarConfig,
     activeUserId: string | null,
-    showFullBubble: boolean,
-    verticalOffset: number,
   ): void {
     this.drawBaseRings(node, user, config.shirtColor, activeUserId);
     this.applyLayeredTextures(node, node.facing);
     node.characterContainer.alpha = user.status === 'UNAVAILABLE' ? 0.62 : 1;
-
-    node.container.removeChild(node.namePlate);
-    node.namePlate.destroy({ children: true });
-    node.namePlate = createNamePlate(user, config.shirtColor, verticalOffset);
-    node.container.addChild(node.namePlate);
-
-    node.container.removeChild(node.bubble);
-    node.bubble.destroy({ children: true });
-    node.bubble = createStatusBubble(user.statusText, showFullBubble, verticalOffset);
-    node.container.addChild(node.bubble);
   }
 }

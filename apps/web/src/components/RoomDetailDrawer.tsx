@@ -1,5 +1,5 @@
+import { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   Armchair,
   CalendarClock,
   CheckCircle2,
@@ -9,7 +9,6 @@ import {
   PenTool,
   Projector,
   Tv,
-  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -28,6 +27,7 @@ import {
   getRoomFurnitureSpec,
 } from '../lib/statusTokens.js';
 import { VISUAL_STATE_COLORS, buildRoomAlertMap, getRoomVisualState } from '../pixi/iso.js';
+import { formatTiKeywordTag } from './ScheduleTimeline.js';
 
 interface RoomDetailDrawerProps {
   room: RoomDTO | null;
@@ -41,7 +41,7 @@ interface RoomDetailDrawerProps {
   onOpenNewHandoff: (roomId: string) => void;
   onAssumeHandoff: (handoffId: string) => void;
   onResolveHandoff: (handoffId: string) => void;
-  onAssumeSchedule: (scheduleId: string) => void;
+  onAssumeSchedule: (scheduleId: string, moveTechnician?: boolean) => void;
   onCompleteSchedule: (scheduleId: string) => void;
 }
 
@@ -71,6 +71,13 @@ export function RoomDetailDrawer({
   onAssumeSchedule,
   onCompleteSchedule,
 }: RoomDetailDrawerProps) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   if (!room) {
     return (
       <div className="panel-inset flex h-full flex-col items-center justify-center p-6 text-center">
@@ -92,6 +99,13 @@ export function RoomDetailDrawer({
   const isActiveUserHere = activeUser?.currentRoomId === room.id;
   const roomHandoffs = handoffs.filter((h) => h.roomId === room.id);
   const roomSchedules = schedules.filter((s) => s.roomId === room.id);
+
+  const currentReservation = roomSchedules.find((s) => {
+    const start = new Date(s.startsAt).getTime();
+    const end = new Date(s.endsAt).getTime();
+    return nowMs >= start && nowMs <= end;
+  });
+  const nextReservation = roomSchedules.find((s) => new Date(s.startsAt).getTime() > nowMs);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-1">
@@ -347,76 +361,151 @@ export function RoomDetailDrawer({
         )}
       </section>
 
-      {/* Agendamentos do dia nesta sala */}
-      {roomSchedules.length > 0 && (
-        <section>
-          <h4 className="font-display mb-2 flex items-center gap-1.5 text-sm font-bold text-white">
+      {/* Reservas de Hoje nesta Sala */}
+      <section>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h4 className="font-display flex items-center gap-1.5 text-sm font-bold text-white">
             <CalendarClock className="h-4 w-4 text-warn" />
-            Agenda de hoje ({roomSchedules.length})
+            Reservas de Hoje nesta Sala
+            {roomSchedules.length > 0 && (
+              <span className="font-mono-num text-xs text-slate-400">
+                ({roomSchedules.length})
+              </span>
+            )}
           </h4>
-          <div className="space-y-2">
-            {roomSchedules.map((ev) => (
-              <div
-                key={ev.id}
-                className={`rounded-[3px] border-2 bg-ink-800 p-3 ${
-                  ev.requiresTiPrep && ev.prepStatus === 'PENDING'
-                    ? 'border-warn'
-                    : 'border-line'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono-num font-bold text-slate-200">
-                    {formatTime(ev.startsAt)}–{formatTime(ev.endsAt)}
-                  </span>
-                  {ev.requiresTiPrep && (
-                    <span className="rounded-[2px] bg-warn px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
-                      ◆ Preparo TI
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs font-bold text-white">{ev.title}</p>
-                <p className="mt-0.5 text-[11px] text-slate-400">{ev.description}</p>
 
-                {ev.requiresTiPrep && (
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    {ev.prepStatus === 'PENDING' ? (
-                      <button
-                        type="button"
-                        disabled={busyAction === `schedule:${ev.id}`}
-                        onClick={() => onAssumeSchedule(ev.id)}
-                        className="btn-hard inline-flex w-full items-center justify-center gap-1.5 border-2 border-accent bg-accent px-2.5 py-1.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
-                      >
-                        <Wrench className="h-3.5 w-3.5" />
-                        Assumir preparo
-                      </button>
-                    ) : ev.prepStatus === 'ASSUMED' ? (
-                      <div className="flex w-full items-center justify-between gap-2">
-                        <span className="text-xs text-onsite">
-                          Assumido por {ev.preparedBy?.name.split(' ')[0] ?? 'TI'}
+          {currentReservation ? (
+            <span className="rounded-[2px] bg-onsite px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+              ● Em aula agora
+            </span>
+          ) : nextReservation ? (
+            <span className="font-mono-num rounded-[2px] border border-warn/60 bg-ink-900 px-1.5 py-0.5 text-[10px] font-bold text-warn">
+              Próx. {formatTime(nextReservation.startsAt)}
+            </span>
+          ) : (
+            <span className="rounded-[2px] border border-ok/50 bg-ink-900 px-1.5 py-0.5 text-[10px] font-bold text-ok">
+              ○ Livre hoje
+            </span>
+          )}
+        </div>
+
+        {roomSchedules.length === 0 ? (
+          <p className="rounded-[3px] border border-line bg-ink-950 px-3 py-2.5 text-xs text-slate-400">
+            Sala livre hoje — nenhuma reserva ou aula registrada para este ambiente.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {roomSchedules.map((ev) => {
+              const startMs = new Date(ev.startsAt).getTime();
+              const endMs = new Date(ev.endsAt).getTime();
+              const isNow = nowMs >= startMs && nowMs <= endMs;
+              const isSoonPending =
+                ev.requiresTiPrep &&
+                ev.prepStatus === 'PENDING' &&
+                startMs > nowMs &&
+                startMs - nowMs <= 60 * 60_000;
+              const tags = Array.from(new Set(ev.matchedKeywords.map(formatTiKeywordTag)));
+
+              return (
+                <div
+                  key={ev.id}
+                  className={`rounded-[3px] border-2 bg-ink-800 p-3 ${
+                    isNow
+                      ? 'border-onsite'
+                      : isSoonPending
+                        ? 'border-warn'
+                        : ev.requiresTiPrep && ev.prepStatus === 'PENDING'
+                          ? 'border-warn/70'
+                          : 'border-line'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono-num font-bold text-slate-100">
+                        {ev.timeRangeLabel ?? `${formatTime(ev.startsAt)}–${formatTime(ev.endsAt)}`}
+                      </span>
+                      {isNow && (
+                        <span className="rounded-[2px] bg-onsite px-1.5 py-0.5 text-[10px] font-bold text-ink-950">
+                          AGORA
                         </span>
-                        <button
-                          type="button"
-                          disabled={busyAction === `schedule:${ev.id}`}
-                          onClick={() => onCompleteSchedule(ev.id)}
-                          className="inline-flex items-center gap-1 rounded-[3px] border border-ok bg-ink-900 px-2.5 py-1 text-xs font-semibold text-ok hover:bg-ok hover:text-ink-950"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Concluir
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-ok">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Preparo concluído
+                      )}
+                    </div>
+                    {ev.requiresTiPrep && (
+                      <span
+                        className={`rounded-[2px] px-1.5 py-0.5 text-[10px] font-bold ${
+                          ev.prepStatus === 'PENDING'
+                            ? 'bg-warn text-ink-950'
+                            : ev.prepStatus === 'ASSUMED'
+                              ? 'bg-onsite/20 text-onsite'
+                              : 'bg-ok/20 text-ok'
+                        }`}
+                      >
+                        {ev.prepStatus === 'PENDING'
+                          ? '◆ Preparo TI'
+                          : ev.prepStatus === 'ASSUMED'
+                            ? '▲ Em preparo'
+                            : '● Pronto'}
                       </span>
                     )}
                   </div>
-                )}
-              </div>
-            ))}
+                  <p className="mt-1 text-xs font-bold text-white">{ev.title}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">{ev.description}</p>
+
+                  {tags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-[2px] border border-warn/40 bg-ink-900 px-1.5 py-0.5 text-[10px] font-semibold text-warn"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {ev.requiresTiPrep && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2">
+                      {ev.prepStatus === 'PENDING' ? (
+                        <button
+                          type="button"
+                          disabled={busyAction === `schedule:${ev.id}`}
+                          onClick={() => onAssumeSchedule(ev.id, true)}
+                          className="btn-hard inline-flex w-full items-center justify-center gap-1.5 border-2 border-accent bg-accent px-2.5 py-1.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
+                        >
+                          <Wrench className="h-3.5 w-3.5" />
+                          Assumir Preparo
+                        </button>
+                      ) : ev.prepStatus === 'ASSUMED' ? (
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="text-xs text-onsite">
+                            Assumido por {ev.preparedBy?.name.split(' ')[0] ?? 'TI'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busyAction === `schedule:${ev.id}`}
+                            onClick={() => onCompleteSchedule(ev.id)}
+                            className="inline-flex items-center gap-1 rounded-[3px] border border-ok bg-ink-900 px-2.5 py-1 text-xs font-semibold text-ok hover:bg-ok hover:text-ink-950"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Marcar Pronto
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-ok">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Preparo concluído
+                          {ev.preparedBy ? ` · ${ev.preparedBy.name.split(' ')[0]}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        </section>
-      )}
+        )}
+      </section>
     </div>
   );
 }

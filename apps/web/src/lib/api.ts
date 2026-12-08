@@ -3,6 +3,7 @@ import type {
   AvatarConfig,
   CreateHandoffPayload,
   ScheduleEventDTO,
+  ScheduleSyncStatusDTO,
   ShiftHandoffDTO,
   TechnicianStatus,
   UpdateHandoffPayload,
@@ -10,11 +11,38 @@ import type {
   UserDTO,
 } from '@campusops/shared';
 
-const DEFAULT_API_URL = 'http://localhost:3001';
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+}
 
-export const API_BASE_URL = (
-  (import.meta.env.VITE_API_URL as string | undefined) ?? DEFAULT_API_URL
-).replace(/\/+$/, '');
+function resolveBackendUrl(configuredRaw: string | undefined): string {
+  const trimmed = configuredRaw?.trim();
+  const browserHost = typeof window !== 'undefined' ? window.location?.hostname : undefined;
+  const browserProtocol = typeof window !== 'undefined' ? window.location?.protocol : 'http:';
+
+  if (trimmed && trimmed.length > 0) {
+    if (browserHost && !isLoopbackHost(browserHost)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (isLoopbackHost(parsed.hostname)) {
+          return `${browserProtocol}//${browserHost}:${parsed.port || '3001'}`;
+        }
+      } catch {
+        // mantém URL configurada caso não seja URL absoluta padrão
+      }
+    }
+    return trimmed.replace(/\/+$/, '');
+  }
+
+  if (browserHost) {
+    return `${browserProtocol}//${browserHost}:3001`;
+  }
+  return 'http://localhost:3001';
+}
+
+export const API_BASE_URL = resolveBackendUrl(
+  import.meta.env.VITE_API_URL as string | undefined,
+);
 
 export class ApiRequestError extends Error {
   public readonly status: number;
@@ -128,11 +156,18 @@ export function updateSchedulePrep(
   );
 }
 
+export function fetchScheduleSyncStatus(): Promise<ScheduleSyncStatusDTO> {
+  return requestJson<ScheduleSyncStatusDTO>('/api/schedules/sync-status');
+}
+
 export function triggerScheduleSync(): Promise<{
   ok: boolean;
+  skipped?: boolean;
   count: number;
   syncedAt: string;
   error?: string;
+  portalOffline?: boolean;
+  status?: ScheduleSyncStatusDTO;
 }> {
   return requestJson('/api/schedules/sync', {
     method: 'POST',

@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from 'node:http';
 import type { FastifyBaseLogger } from 'fastify';
 import { Server as SocketIOServer } from 'socket.io';
+import type { CorsOriginOption } from '../config/env.js';
 import {
   WS_EVENTS,
   type ClientToServerEvents,
@@ -25,7 +26,7 @@ export interface RealtimeHub {
 
 export function createRealtimeHub(
   httpServer: HttpServer,
-  corsOrigin: boolean | string | string[],
+  corsOrigin: CorsOriginOption,
   logger: FastifyBaseLogger,
 ): RealtimeHub {
   const io: CampusSocketServer = new SocketIOServer<ClientToServerEvents, ServerToClientEvents>(
@@ -44,7 +45,7 @@ export function createRealtimeHub(
     logger.info({ socketId: socket.id }, 'Cliente conectado ao Socket.io');
 
     socket.on('floor:subscribe', (floorNumber) => {
-      if (!Number.isInteger(floorNumber) || floorNumber < 1 || floorNumber > 10) {
+      if (!Number.isInteger(floorNumber) || floorNumber < 0 || floorNumber > 10) {
         return;
       }
 

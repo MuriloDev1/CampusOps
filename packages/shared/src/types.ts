@@ -104,9 +104,12 @@ export interface ScheduleEventDTO {
     code: string;
     name: string;
     floorId: string;
+    floorNumber?: number;
+    floorName?: string;
   } | null;
   startsAt: string;
   endsAt: string;
+  timeRangeLabel?: string;
   requiresTiPrep: boolean;
   matchedKeywords: string[];
   prepStatus: PrepStatus;
@@ -198,6 +201,8 @@ export interface ScheduleSyncStatusDTO {
   intervalMs: number;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
+  lastSyncAt: string | null;
   lastError: string | null;
   lastSyncedCount: number;
+  portalOffline: boolean;
 }

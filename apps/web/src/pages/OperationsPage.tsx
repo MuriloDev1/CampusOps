@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
@@ -8,9 +8,14 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { RoomDTO } from '@campusops/shared';
+import type {
+  FloorWithRoomsDTO,
+  RoomDTO,
+  ShiftHandoffDTO,
+  UserDTO,
+} from '@campusops/shared';
 import { AvatarCustomizerModal } from '../components/AvatarCustomizerModal.js';
-import { FloorTabs } from '../components/FloorTabs.js';
+import { BuildingFilterBar, FloorTabs } from '../components/FloorTabs.js';
 import { HandoffBoard } from '../components/HandoffBoard.js';
 import { QuickStatusPanel } from '../components/QuickStatusPanel.js';
 import { RoomDetailDrawer } from '../components/RoomDetailDrawer.js';
@@ -19,6 +24,46 @@ import { TopBar } from '../components/TopBar.js';
 import type { useCampusOpsState } from '../hooks/useCampusOpsState.js';
 import { formatCompactRoomLabel } from '../lib/statusTokens.js';
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
+import { getBuildingFilterGroup } from '../pixi/iso.js';
+
+function isMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 768;
+}
+
+/**
+ * No celular (< 768px), enquadra automaticamente o prédio onde o técnico ativo está,
+ * ou o primeiro prédio com alertas/técnicos do andar, evitando espremer todos os prédios juntos.
+ */
+function pickDefaultMobileBuilding(
+  floor: FloorWithRoomsDTO | null | undefined,
+  activeUser: UserDTO | null,
+  handoffs: ShiftHandoffDTO[],
+): string {
+  if (!floor || floor.rooms.length === 0) return 'ALL';
+
+  const groups = new Set(floor.rooms.map((r) => getBuildingFilterGroup(r.block).id));
+  if (groups.size <= 1) return 'ALL';
+
+  if (activeUser?.currentRoomId) {
+    const userRoom = floor.rooms.find((r) => r.id === activeUser.currentRoomId);
+    if (userRoom) {
+      return getBuildingFilterGroup(userRoom.block).id;
+    }
+  }
+
+  const openRoomIds = new Set(handoffs.filter((h) => h.status === 'OPEN').map((h) => h.roomId));
+  const alertRoom = floor.rooms.find((r) => openRoomIds.has(r.id));
+  if (alertRoom) {
+    return getBuildingFilterGroup(alertRoom.block).id;
+  }
+
+  const techRoom = floor.rooms.find((r) => (r.users?.length ?? 0) > 0);
+  if (techRoom) {
+    return getBuildingFilterGroup(techRoom.block).id;
+  }
+
+  return getBuildingFilterGroup(floor.rooms[0]!.block).id;
+}
 
 type SideTab = 'room' | 'handoffs' | 'schedules';
 
@@ -29,12 +74,25 @@ interface OperationsPageProps {
 
 export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [buildingFilterId, setBuildingFilterId] = useState<string>('ALL');
   const [sideTab, setSideTab] = useState<SideTab>('handoffs');
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [clickToMoveEnabled, setClickToMoveEnabled] = useState(true);
   const [handoffDraftRoomId, setHandoffDraftRoomId] = useState<string | null>(null);
   const [handoffFormToken, setHandoffFormToken] = useState(0);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const didAutoFrameMobileRef = useRef(false);
+
+  // Auto-enquadramento inicial no celular: foca no prédio do técnico ativo ou com alertas
+  useEffect(() => {
+    if (didAutoFrameMobileRef.current || !ops.activeFloor || !ops.state) return;
+    didAutoFrameMobileRef.current = true;
+    if (isMobileViewport()) {
+      setBuildingFilterId(
+        pickDefaultMobileBuilding(ops.activeFloor, ops.activeUser, ops.state.handoffs),
+      );
+    }
+  }, [ops.activeFloor, ops.activeUser, ops.state]);
 
   const selectedRoomContext = useMemo<{ room: RoomDTO; floorName: string } | null>(() => {
     if (!ops.state || !selectedRoomId) return null;
@@ -55,20 +113,46 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const openHandoffCount = ops.state?.handoffs.length ?? 0;
 
   const handleRoomClick = (room: RoomDTO) => {
+    const isAlreadyHere = ops.activeUser?.currentRoomId === room.id;
+    const isSameSelected = selectedRoomId === room.id;
+
+    setSelectedRoomId(room.id);
+    setSideTab('room');
+
+    if (clickToMoveEnabled && ops.activeUser) {
+      if (!isAlreadyHere) {
+        // Fluxo "Mover primeiro, ver detalhes depois": move em 1 clique sem abrir o bottom sheet
+        setMobileSheetOpen(false);
+        void ops.moveActiveUserToRoom(room.id, formatCompactRoomLabel(room));
+      } else {
+        // Segundo toque na sala onde já está posicionado abre a ficha da sala no mobile
+        setMobileSheetOpen(true);
+      }
+      return;
+    }
+
+    // Modo "Toque = selecionar": primeiro toque exibe pílula, segundo toque abre a ficha
+    setMobileSheetOpen(isSameSelected);
+  };
+
+  const handleOpenRoomDetails = (room: RoomDTO) => {
     setSelectedRoomId(room.id);
     setSideTab('room');
     setMobileSheetOpen(true);
-
-    // Regra rígida do PRD: movimentação em 1 clique para spawnOffset livre
-    if (clickToMoveEnabled && ops.activeUser && ops.activeUser.currentRoomId !== room.id) {
-      void ops.moveActiveUserToRoom(room.id, formatCompactRoomLabel(room));
-    }
   };
 
   const handleFocusRoom = (roomId: string, floorId: string) => {
     const floor = ops.state?.floors.find((f) => f.id === floorId);
     if (floor) {
       ops.setActiveFloorNumber(floor.number);
+      const targetRoom = floor.rooms.find((r) => r.id === roomId);
+      if (isMobileViewport() && targetRoom) {
+        setBuildingFilterId(getBuildingFilterGroup(targetRoom.block).id);
+      } else {
+        setBuildingFilterId('ALL');
+      }
+    } else {
+      setBuildingFilterId('ALL');
     }
     setSelectedRoomId(roomId);
     setSideTab('room');
@@ -139,7 +223,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
           onOpenNewHandoff={handleOpenNewHandoffForRoom}
           onAssumeHandoff={(id) => void ops.assumeHandoff(id)}
           onResolveHandoff={(id) => void ops.resolveHandoff(id)}
-          onAssumeSchedule={(id) => void ops.assumeSchedule(id, true)}
+          onAssumeSchedule={(id, moveTech = true) => void ops.assumeSchedule(id, moveTech)}
           onCompleteSchedule={(id) => void ops.completeSchedule(id)}
         />
       )}
@@ -162,9 +246,12 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
       {sideTab === 'schedules' && (
         <ScheduleTimeline
           floors={state.floors}
+          activeFloorNumber={ops.activeFloorNumber}
           schedules={state.schedules}
+          syncStatus={ops.scheduleSyncStatus}
+          lastSyncedAt={ops.lastSyncedAt}
           busyAction={ops.busyAction}
-          onAssumeSchedule={(id) => void ops.assumeSchedule(id, true)}
+          onAssumeSchedule={(id, moveTech) => void ops.assumeSchedule(id, moveTech)}
           onCompleteSchedule={(id) => void ops.completeSchedule(id)}
           onSyncSchedules={() => void ops.syncSchedulesNow()}
           onFocusRoom={handleFocusRoom}
@@ -208,20 +295,42 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
               activeFloorNumber={ops.activeFloorNumber}
               onSelectFloor={(floorNum) => {
                 ops.setActiveFloorNumber(floorNum);
+                const nextFloor = state.floors.find((f) => f.number === floorNum) ?? null;
+                setBuildingFilterId(
+                  isMobileViewport()
+                    ? pickDefaultMobileBuilding(nextFloor, ops.activeUser, state.handoffs)
+                    : 'ALL',
+                );
                 setSelectedRoomId(null);
               }}
             />
 
-            <div className="h-[42vh] max-h-[45vh] min-h-[250px] w-full lg:h-[calc(100vh-305px)] lg:max-h-none lg:min-h-[480px]">
+            <BuildingFilterBar
+              floor={ops.activeFloor}
+              handoffs={state.handoffs}
+              activeBuildingId={buildingFilterId}
+              onSelectBuilding={(buildingId) => {
+                setBuildingFilterId(buildingId);
+                setSelectedRoomId(null);
+              }}
+            />
+
+            <div className="h-[42vh] max-h-[45vh] min-h-[250px] w-full lg:h-[calc(100vh-340px)] lg:max-h-none lg:min-h-[460px]">
               <IsometricFloorMap
                 floor={ops.activeFloor}
                 handoffs={state.handoffs}
                 selectedRoomId={selectedRoomId}
                 activeUserId={ops.activeUserId}
                 userUpdatedAt={ops.userUpdatedAt}
+                buildingFilterId={buildingFilterId}
                 clickToMoveEnabled={clickToMoveEnabled}
                 onToggleClickToMove={() => setClickToMoveEnabled((v) => !v)}
                 onRoomClick={handleRoomClick}
+                onOpenRoomDetails={handleOpenRoomDetails}
+                onBackgroundClick={() => {
+                  setSelectedRoomId(null);
+                  setMobileSheetOpen(false);
+                }}
               />
             </div>
 

@@ -32,7 +32,7 @@ export async function buildServer(
           },
   });
 
-  const corsOrigin = parseCorsOrigins(env.CORS_ORIGIN);
+  const corsOrigin = parseCorsOrigins(env.CORS_ORIGIN, env.NODE_ENV);
 
   await app.register(cors, {
     origin: corsOrigin,
