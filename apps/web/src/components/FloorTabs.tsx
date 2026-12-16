@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Building2, Users } from 'lucide-react';
 import type { FloorWithRoomsDTO, ShiftHandoffDTO } from '@campusops/shared';
 import { getBuildingFilterGroup } from '../pixi/iso.js';
+import { getBuildingTheme } from '../pixi/buildingTheme.js';
 
 interface FloorTabsProps {
   floors: FloorWithRoomsDTO[];
@@ -98,11 +99,9 @@ const BUILDING_SORT_ORDER: Record<string, number> = {
   P: 5,
   F: 6,
   AUD: 7,
-  FUND1: 8,
-  CONV: 9,
-  ADMIN: 10,
-  PED: 11,
-  PENDING: 12,
+  PATIO: 8,
+  ENTRADA: 9,
+  FUND1: 10,
 };
 
 /**
@@ -118,7 +117,15 @@ export function BuildingFilterBar({
     if (!floor) return [];
     const byId = new Map<
       string,
-      { id: string; label: string; shortLabel: string; techCount: number; openAlertCount: number }
+      {
+        id: string;
+        label: string;
+        shortLabel: string;
+        accentHex: string;
+        techCount: number;
+        pendingCount: number;
+        openAlertCount: number;
+      }
     >();
 
     const openHandoffsByRoom = new Map<string, number>();
@@ -130,15 +137,20 @@ export function BuildingFilterBar({
 
     for (const room of floor.rooms) {
       const group = getBuildingFilterGroup(room.block);
+      const theme = getBuildingTheme(room.block);
       const current = byId.get(group.id) ?? {
         id: group.id,
         label: group.label,
         shortLabel: group.shortLabel,
+        accentHex: theme.accentHex,
         techCount: 0,
+        pendingCount: 0,
         openAlertCount: 0,
       };
+      const openHere = openHandoffsByRoom.get(room.id) ?? 0;
       current.techCount += room.users?.length ?? 0;
-      current.openAlertCount += openHandoffsByRoom.get(room.id) ?? 0;
+      current.openAlertCount += openHere;
+      current.pendingCount += openHere + (room.pendingPrepCount ?? 0);
       byId.set(group.id, current);
     }
 
@@ -176,12 +188,18 @@ export function BuildingFilterBar({
             onClick={() => onSelectBuilding(chip.id)}
             className={`inline-flex items-center gap-1 rounded-[3px] border px-2 py-1 text-[11px] font-semibold transition md:gap-1.5 md:px-2.5 ${
               isActive
-                ? 'border-accent bg-ink-800 text-white'
-                : chip.openAlertCount > 0
-                  ? 'border-alert/70 bg-ink-900 text-slate-100 hover:border-alert'
-                  : 'border-line bg-ink-900 text-slate-300 hover:border-slate-500 hover:text-white'
+                ? 'bg-ink-800 text-white'
+                : 'bg-ink-900 text-slate-300 hover:text-white'
             }`}
+            style={{
+              borderColor: isActive ? chip.accentHex : `${chip.accentHex}70`,
+            }}
           >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: chip.accentHex }}
+              aria-hidden="true"
+            />
             <span className="md:hidden">{chip.shortLabel}</span>
             <span className="hidden md:inline">{chip.label}</span>
             {chip.techCount > 0 && (
@@ -189,9 +207,14 @@ export function BuildingFilterBar({
                 {chip.techCount}
               </span>
             )}
-            {chip.openAlertCount > 0 && (
-              <span className="font-mono-num rounded-[2px] bg-alert px-1 text-[10px] font-bold text-ink-950">
-                !{chip.openAlertCount}
+            {chip.pendingCount > 0 && (
+              <span
+                className={`font-mono-num rounded-[2px] px-1 text-[10px] font-bold text-ink-950 ${
+                  chip.openAlertCount > 0 ? 'bg-alert' : 'bg-warn'
+                }`}
+                title={`${chip.pendingCount} pendência(s) neste prédio`}
+              >
+                {chip.pendingCount}!
               </span>
             )}
           </button>

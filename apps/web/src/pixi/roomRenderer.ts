@@ -12,6 +12,7 @@ import {
   gridToIso,
   type RoomAlertMeta,
 } from './iso.js';
+import { getBuildingTheme } from './buildingTheme.js';
 
 const WALL_HEIGHT = 42;
 const WALL_THICKNESS = 5;
@@ -91,11 +92,13 @@ function getRoomThemeKind(room: RoomDTO): RoomThemeKind | null {
   if (normalized === 'HIDRAULICA') return 'HIDRAULICA';
   if (normalized === 'AUDITORIO') return 'AUDITORIO_TERREO';
   if (normalized === 'CAA' || normalized === 'ATEND-OBJ') return 'RECEPTION';
-  if (normalized === 'CANTINA' || normalized === 'LANCHONETE') return 'DINING';
+  if (normalized === 'COZINHA-F1' || normalized === 'LANCHONETE') return 'DINING';
   if (normalized === 'SALA-PROF') return 'LOUNGE';
   if (normalized === 'TI-INFRA') return 'TI_INFRA';
   if (
-    normalized === 'MKT' ||
+    normalized === 'MKT-ATHON' ||
+    normalized === 'MKT-OBJ' ||
+    normalized === 'DIRETORIA-SEC' ||
     normalized === 'DP' ||
     normalized === 'COMPRAS' ||
     normalized === 'SEC-PROF' ||
@@ -299,35 +302,18 @@ export function drawFloorPlatform(rooms: readonly RoomDTO[]): Graphics {
       color: 0x0f172a,
     });
 
-    // Superfície da ilha (ilha provisória "SETORES A DEFINIR" recebe borda pontilhada âmbar)
-    const isProvisional = island.id === 'island-pending';
-    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
-      .fill({ color: isProvisional ? 0x1d1c22 : 0x162131 })
-      .stroke({
-        width: 2,
-        color: isProvisional ? 0x92400e : 0x334155,
-        alpha: 0.95,
-      });
+    const theme = getBuildingTheme(island.buildingKey ?? island.id);
 
-    if (isProvisional) {
-      const edges: Array<[{ x: number; y: number }, { x: number; y: number }]> = [
-        [n, e],
-        [e, s],
-        [s, w],
-        [w, n],
-      ];
-      for (const [pA, pB] of edges) {
-        const dist = Math.hypot(pB.x - pA.x, pB.y - pA.y);
-        const steps = Math.max(4, Math.floor(dist / 14));
-        for (let i = 0; i < steps; i += 2) {
-          const t0 = i / steps;
-          const t1 = Math.min(1, (i + 1) / steps);
-          g.moveTo(pA.x + (pB.x - pA.x) * t0, pA.y + (pB.y - pA.y) * t0)
-            .lineTo(pA.x + (pB.x - pA.x) * t1, pA.y + (pB.y - pA.y) * t1)
-            .stroke({ width: 2.2, color: 0xffb020, alpha: 0.9 });
-        }
-      }
-    }
+    // Superfície da ilha com tint sutil da identidade do prédio
+    g.poly([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y])
+      .fill({ color: theme.tint })
+      .stroke({ width: 1.5, color: 0x334155, alpha: 0.9 });
+
+    // Borda frontal de 2px na cor accent de identidade do prédio (arestas W -> S -> E)
+    g.moveTo(w.x, w.y)
+      .lineTo(s.x, s.y)
+      .lineTo(e.x, e.y)
+      .stroke({ width: 2.2, color: theme.accent, alpha: 0.95 });
 
     // Grid sutil interno da ilha
     for (let x = Math.ceil(island.minGx); x < island.maxGx; x++) {

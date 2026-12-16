@@ -202,8 +202,8 @@ export function IsometricFloorMap({
       return { blockOverlays: [], roomOverlays: [], avatarOverlays: [] };
     }
 
-    const blocksList = computeBuildingBlockLabels(visibleRooms);
     const alertMap = buildRoomAlertMap(handoffs);
+    const blocksList = computeBuildingBlockLabels(visibleRooms, alertMap);
     const nowMs = Date.now();
 
     const roomsList: RoomOverlayModel[] = [];
@@ -969,36 +969,36 @@ export function IsometricFloorMap({
 
       {/* Camada HTML/CSS screen-space nítida (fontes nativas sem borrado/serrilhado) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
-        {/* 0. Etiquetas discretas de setor/bloco próximas a cada ilha de salas */}
-        {blockOverlays.map((block) => {
-          const normBlock = block.block.toLowerCase();
-          const isTiBlock = normBlock.includes('apoio ti');
-          const isProvisionalBlock = normBlock.includes('a definir');
-          return (
+        {/* 0. Placas de fachada por prédio ancoradas no canto frontal-esquerdo da plataforma */}
+        {blockOverlays.map((block) => (
+          <div
+            key={`block-label-${block.block}`}
+            ref={(el) => {
+              if (el) blockLabelElsRef.current.set(block.block, el);
+              else blockLabelElsRef.current.delete(block.block);
+            }}
+            className="absolute top-0 left-0 will-change-transform"
+          >
             <div
-              key={`block-label-${block.block}`}
-              ref={(el) => {
-                if (el) blockLabelElsRef.current.set(block.block, el);
-                else blockLabelElsRef.current.delete(block.block);
+              className={`font-display inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] border-2 bg-ink-950/95 font-bold uppercase tracking-[0.12em] text-white shadow-[3px_3px_0px_#04070D] ${
+                readOnly ? 'px-3 py-1 text-sm' : 'px-2.5 py-0.5 text-xs'
+              }`}
+              style={{
+                borderColor: block.accentHex,
+                borderLeftWidth: '5px',
               }}
-              className="absolute top-0 left-0 will-change-transform"
             >
-              <span
-                className={`font-display inline-block whitespace-nowrap rounded-[2px] border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                  isTiBlock
-                    ? 'border-accent/80 bg-ink-950 text-accent'
-                    : isProvisionalBlock
-                      ? 'border-dashed border-warn bg-ink-950 text-warn'
-                      : 'border-line bg-ink-950/95 text-slate-300'
-                }`}
-              >
-                {block.block}
-              </span>
+              <span>{block.facadeLabel}</span>
+              {block.pendingCount > 0 && (
+                <span className="font-mono-num rounded-[2px] bg-alert px-1.5 py-0.5 text-[10px] font-bold tracking-normal text-ink-950">
+                  {block.pendingCount}!
+                </span>
+              )}
             </div>
-          );
-        })}
+          </div>
+        ))}
 
-        {/* 1. Etiquetas das salas (100% opacas; sala selecionada recebe destaque luminoso) */}
+        {/* 1. Etiquetas das salas (menores, fundo neutro; selecionada recebe contorno luminoso) */}
         {roomOverlays.map((item) => (
           <div
             key={`room-label-${item.room.id}`}
@@ -1009,18 +1009,17 @@ export function IsometricFloorMap({
             className="absolute top-0 left-0 will-change-transform"
           >
             <div
-              className={`rounded-[3px] px-2 py-0.5 text-center ${
+              className={`rounded-[3px] px-1.5 py-0.5 text-center ${
                 item.isSelected
                   ? 'border-2 border-sky-400 bg-ink-800 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
-                  : 'border bg-ink-950 shadow-[2px_2px_0px_#04070D]'
+                  : 'border border-line/80 bg-ink-950/90 shadow-[2px_2px_0px_#04070D]'
               }`}
-              style={item.isSelected ? undefined : { borderColor: item.borderHex }}
             >
-              <div className="font-mono-num whitespace-nowrap text-xs font-bold leading-tight text-slate-50">
+              <div className="font-mono-num whitespace-nowrap text-[11px] font-bold leading-tight text-slate-100">
                 {item.displayCode}
               </div>
               {isCloseZoom && (
-                <div className="mt-0.5 whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-300">
+                <div className="mt-0.5 whitespace-nowrap text-[9px] font-semibold leading-tight text-slate-300">
                   {item.detailLine}
                 </div>
               )}
@@ -1070,20 +1069,29 @@ export function IsometricFloorMap({
               </div>
             )}
 
-            <div
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] border bg-ink-950 px-2 py-0.5 shadow-[2px_2px_0px_#04070D]"
-              style={{ borderColor: av.accentHex }}
-            >
-              <span
-                className="text-[10px] font-bold leading-none"
-                style={{ color: av.statusColorHex }}
+            {/* Por padrão mostra apenas o ponto de status compacto; nome completo para técnico selecionado ou Em Chamado */}
+            {av.user.id === activeUserId || av.user.status === 'IN_TICKET' ? (
+              <div
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-[3px] border bg-ink-950/95 px-1.5 py-0.5 shadow-[2px_2px_0px_#04070D]"
+                style={{ borderColor: av.accentHex }}
               >
-                {av.statusGlyph}
-              </span>
-              <span className="font-display text-xs font-bold leading-tight text-slate-50">
-                {av.firstName}
-              </span>
-            </div>
+                <span
+                  className="text-[10px] font-bold leading-none"
+                  style={{ color: av.statusColorHex }}
+                >
+                  {av.statusGlyph}
+                </span>
+                <span className="font-display text-[11px] font-bold leading-tight text-slate-50">
+                  {av.firstName}
+                </span>
+              </div>
+            ) : (
+              <span
+                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 border-ink-950 shadow-[1px_1px_0px_#04070D]"
+                style={{ backgroundColor: av.statusColorHex }}
+                title={`${av.firstName}`}
+              />
+            )}
           </div>
         ))}
       </div>

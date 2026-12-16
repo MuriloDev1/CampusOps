@@ -7,6 +7,7 @@ import {
   type ShiftHandoffDTO,
   type SpawnOffset,
 } from '@campusops/shared';
+import { getBuildingTheme, resolveBuildingKey, type BuildingKey } from './buildingTheme.js';
 
 export interface IsoPoint {
   x: number;
@@ -99,6 +100,10 @@ export function getRoomCenterIso(room: RoomDTO): IsoPoint {
 
 export interface BuildingBlockBounds {
   block: string;
+  buildingKey: BuildingKey | null;
+  accentHex: string;
+  facadeLabel: string;
+  pendingCount: number;
   minGx: number;
   maxGx: number;
   minGy: number;
@@ -109,6 +114,7 @@ export interface BuildingBlockBounds {
 
 export interface IslandClusterBounds {
   id: string;
+  buildingKey: BuildingKey | null;
   minGx: number;
   maxGx: number;
   minGy: number;
@@ -117,12 +123,10 @@ export interface IslandClusterBounds {
 
 function getBuildingClusterKey(block: string): string {
   const norm = block.toLowerCase();
-  if (norm.includes('a definir')) return 'island-pending';
   if (norm.includes('fund 1')) return 'island-fund1';
+  if (norm.includes('hall de entrada')) return 'island-entrada';
+  if (norm.includes('pátio central') || norm.includes('patio central')) return 'island-patio';
   if (norm.includes('auditório') || norm.includes('auditorio')) return 'island-auditorio';
-  if (norm.includes('convivência') || norm.includes('convivencia')) return 'island-convivencia';
-  if (norm.includes('administrativo')) return 'island-admin';
-  if (norm.includes('pedagógico') || norm.includes('pedagogico')) return 'island-pedagogico';
   if (norm.includes('prédio a')) return 'island-a';
   if (norm.includes('prédio b')) return 'island-b';
   if (norm.includes('prédio c')) return 'island-c';
@@ -163,17 +167,11 @@ export function getBuildingFilterGroup(block: string): {
   if (norm.includes('auditório') || norm.includes('auditorio')) {
     return { id: 'AUD', label: 'Auditório', shortLabel: 'Auditório' };
   }
-  if (norm.includes('convivência') || norm.includes('convivencia')) {
-    return { id: 'CONV', label: 'Convivência', shortLabel: 'Cantina' };
+  if (norm.includes('hall de entrada')) {
+    return { id: 'ENTRADA', label: 'Hall de Entrada', shortLabel: 'Entrada' };
   }
-  if (norm.includes('administrativo')) {
-    return { id: 'ADMIN', label: 'Administrativo', shortLabel: 'Admin' };
-  }
-  if (norm.includes('a definir')) {
-    return { id: 'PENDING', label: 'Setores a Definir', shortLabel: 'A Definir' };
-  }
-  if (norm.includes('pedagógico') || norm.includes('pedagogico')) {
-    return { id: 'PED', label: 'Pedagógico', shortLabel: 'Pedagógico' };
+  if (norm.includes('pátio central') || norm.includes('patio central')) {
+    return { id: 'PATIO', label: 'Pátio Central', shortLabel: 'Pátio' };
   }
   return { id: block, label: block, shortLabel: block };
 }
@@ -229,6 +227,7 @@ export function computeIslandClusters(rooms: readonly RoomDTO[]): IslandClusterB
     if (!existing) {
       clusters.set(key, {
         id: key,
+        buildingKey: resolveBuildingKey(room.block),
         minGx: room.isoX,
         maxGx: rMaxX,
         minGy: room.isoY,
@@ -248,19 +247,25 @@ export function computeIslandClusters(rooms: readonly RoomDTO[]): IslandClusterB
 }
 
 /**
- * Calcula a posição de etiqueta de setor/bloco (PRÉDIO A, PRÉDIO E · APOIO TI, PRÉDIO F, etc.)
- * para cada bloco presente nas salas visíveis.
+ * Calcula a placa de fachada de cada prédio ancorada no canto frontal-esquerdo da plataforma,
+ * incluindo cor de identidade e contagem de pendências (passagens abertas + preparos TI).
  */
-export function computeBuildingBlockLabels(rooms: readonly RoomDTO[]): BuildingBlockBounds[] {
+export function computeBuildingBlockLabels(
+  rooms: readonly RoomDTO[],
+  alertMap?: Map<string, RoomAlertMeta>,
+): BuildingBlockBounds[] {
   const byBlock = new Map<
     string,
-    { minGx: number; maxGx: number; minGy: number; maxGy: number }
+    { minGx: number; maxGx: number; minGy: number; maxGy: number; pendingCount: number }
   >();
 
   for (const room of rooms) {
     const existing = byBlock.get(room.block);
     const rMaxX = room.isoX + room.isoWidth;
     const rMaxY = room.isoY + room.isoHeight;
+    const openAlerts = alertMap?.get(room.id)?.openCount ?? room.openHandoffsCount ?? 0;
+    const pendingPrep = room.pendingPrepCount ?? 0;
+    const roomPending = openAlerts + pendingPrep;
 
     if (!existing) {
       byBlock.set(room.block, {
@@ -268,23 +273,30 @@ export function computeBuildingBlockLabels(rooms: readonly RoomDTO[]): BuildingB
         maxGx: rMaxX,
         minGy: room.isoY,
         maxGy: rMaxY,
+        pendingCount: roomPending,
       });
     } else {
       existing.minGx = Math.min(existing.minGx, room.isoX);
       existing.maxGx = Math.max(existing.maxGx, rMaxX);
       existing.minGy = Math.min(existing.minGy, room.isoY);
       existing.maxGy = Math.max(existing.maxGy, rMaxY);
+      existing.pendingCount += roomPending;
     }
   }
 
   const results: BuildingBlockBounds[] = [];
   for (const [block, rect] of byBlock.entries()) {
-    const midNorth = gridToIso((rect.minGx + rect.maxGx) / 2, rect.minGy);
+    const theme = getBuildingTheme(block);
+    // Ancora a placa de fachada no canto frontal-esquerdo (west corner) da plataforma
+    const frontLeft = gridToIso(rect.minGx - 0.35, rect.maxGy + 0.45);
     results.push({
       block,
+      buildingKey: resolveBuildingKey(block),
+      accentHex: theme.accentHex,
+      facadeLabel: block.toLowerCase().includes('apoio ti') ? theme.label : block.toUpperCase(),
       ...rect,
-      labelWorldX: midNorth.x,
-      labelWorldY: midNorth.y - 58,
+      labelWorldX: frontLeft.x,
+      labelWorldY: frontLeft.y + 10,
     });
   }
   return results;
