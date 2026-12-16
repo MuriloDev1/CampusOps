@@ -122,4 +122,4 @@ node scripts/slice-lpc-avatars.mjs  # Regera os spritesheets 256x64 dos avatares
 
 ## Autor
 
-Murilo Carvalho — [LinkedIn](www.linkedin.com/in/murilo-antunes-da-silva-galhardo-de-carvalho-145085319)
+Murilo Carvalho — [LinkedIn](https://www.linkedin.com/in/murilo-antunes-da-silva-galhardo-de-carvalho-145085319)
