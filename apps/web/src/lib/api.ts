@@ -1,8 +1,12 @@
 import type {
   AppStateDTO,
+  AuthLoginPayload,
+  AuthLoginResponse,
+  AuthMemberDTO,
   AvatarConfig,
   CreateHandoffPayload,
   CreateKnowledgePayload,
+  CreateMemberPayload,
   KnowledgeCategory,
   KnowledgeEntryDTO,
   ScheduleEventDTO,
@@ -14,6 +18,35 @@ import type {
   UpdateSchedulePrepPayload,
   UserDTO,
 } from '@campusops/shared';
+
+const AUTH_TOKEN_STORAGE_KEY = 'campusops:authToken';
+const ACTIVE_USER_STORAGE_KEY = 'campusops:activeUserId';
+
+export function getStoredAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuthSession(token: string, userId: string): void {
+  try {
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, userId);
+  } catch {
+    // ignora storage bloqueado
+  }
+}
+
+export function clearStoredAuthSession(): void {
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(ACTIVE_USER_STORAGE_KEY);
+  } catch {
+    // ignora storage bloqueado
+  }
+}
 
 function isLoopbackHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
@@ -62,8 +95,10 @@ export class ApiRequestError extends Error {
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const hasBody = init?.body !== undefined && init?.body !== null;
+  const token = getStoredAuthToken();
   const headers: Record<string, string> = {
     ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(init?.headers instanceof Headers
       ? Object.fromEntries(init.headers.entries())
       : Array.isArray(init?.headers)
@@ -96,6 +131,28 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchAppState(): Promise<AppStateDTO> {
   return requestJson<AppStateDTO>('/api/state');
+}
+
+export function fetchAuthMembers(): Promise<AuthMemberDTO[]> {
+  return requestJson<AuthMemberDTO[]>('/api/auth/members');
+}
+
+export function fetchAuthMe(): Promise<{ user: UserDTO }> {
+  return requestJson<{ user: UserDTO }>('/api/auth/me');
+}
+
+export function loginWithPin(payload: AuthLoginPayload): Promise<AuthLoginResponse> {
+  return requestJson<AuthLoginResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createAuthMember(payload: CreateMemberPayload): Promise<AuthMemberDTO> {
+  return requestJson<AuthMemberDTO>('/api/auth/members', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function moveTechnicianLocation(userId: string, currentRoomId: string): Promise<UserDTO> {

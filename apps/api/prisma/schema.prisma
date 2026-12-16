@@ -114,7 +114,10 @@ model User {
   id             String           @id @default(cuid())
   name           String
   username       String           @unique
+  email          String?
   role           UserRole         @default(TECHNICIAN)
+  pinHash        String?
+  isActive       Boolean          @default(true)
   avatarColor    String           @default("#2563EB")
   avatarConfig   Json?
 

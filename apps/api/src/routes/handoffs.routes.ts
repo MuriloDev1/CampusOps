@@ -2,6 +2,7 @@ import { HandoffStatus, type Prisma, type PrismaClient } from '@prisma/client';
 import type { ShiftHandoffDTO } from '@campusops/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { requireAuth } from '../lib/auth.js';
 import { AppError } from '../lib/errors.js';
 import { HANDOFF_INCLUDE, toHandoffDTO } from '../lib/serializers.js';
 import type { RealtimeHub } from '../lib/socket.js';
@@ -104,6 +105,7 @@ export function registerHandoffRoutes(
   });
 
   app.post('/api/handoffs', async (request, reply): Promise<ShiftHandoffDTO> => {
+    requireAuth(request);
     const body = createHandoffBodySchema.parse(request.body);
 
     const [room, author] = await Promise.all([
@@ -137,6 +139,7 @@ export function registerHandoffRoutes(
   });
 
   app.patch('/api/handoffs/:id', async (request): Promise<ShiftHandoffDTO> => {
+    requireAuth(request);
     const { id } = handoffIdParamsSchema.parse(request.params);
     const body = updateHandoffBodySchema.parse(request.body);
 

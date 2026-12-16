@@ -5,6 +5,7 @@ import { parseCorsOrigins, type AppEnv } from './config/env.js';
 import { registerErrorHandler } from './lib/errors.js';
 import { prisma as defaultPrisma } from './lib/prisma.js';
 import { createRealtimeHub, type RealtimeHub } from './lib/socket.js';
+import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerHandoffRoutes } from './routes/handoffs.routes.js';
 import { registerHealthRoutes } from './routes/health.routes.js';
 import { registerKnowledgeRoutes } from './routes/knowledge.routes.js';
@@ -75,6 +76,7 @@ export async function buildServer(
   });
 
   registerHealthRoutes(app, prisma, scheduleWorker);
+  registerAuthRoutes(app, prisma, realtime);
   registerStateRoutes(app, prisma);
   registerUserRoutes(app, prisma, realtime);
   registerHandoffRoutes(app, prisma, realtime);

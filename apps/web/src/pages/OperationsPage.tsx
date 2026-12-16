@@ -23,6 +23,7 @@ import { QuickStatusPanel } from '../components/QuickStatusPanel.js';
 import { RoomDetailDrawer } from '../components/RoomDetailDrawer.js';
 import { RoomSearch } from '../components/RoomSearch.js';
 import { ScheduleTimeline } from '../components/ScheduleTimeline.js';
+import { TeamManagerModal } from '../components/TeamLoginScreen.js';
 import { TopBar } from '../components/TopBar.js';
 import type { useCampusOpsState } from '../hooks/useCampusOpsState.js';
 import { STATUS_PRESENTATION, formatCompactRoomLabel } from '../lib/statusTokens.js';
@@ -92,9 +93,10 @@ type SideTab = 'room' | 'handoffs' | 'schedules';
 interface OperationsPageProps {
   ops: ReturnType<typeof useCampusOpsState>;
   onOpenKiosk: () => void;
+  onLogout?: () => void;
 }
 
-export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
+export function OperationsPage({ ops, onOpenKiosk, onLogout }: OperationsPageProps) {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [buildingFilterId, setBuildingFilterId] = useState<string>(
     () => readSessionValue(SESSION_BUILDING_KEY) ?? 'ALL',
@@ -105,6 +107,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [handoffDraftRoomId, setHandoffDraftRoomId] = useState<string | null>(null);
   const [handoffFormToken, setHandoffFormToken] = useState(0);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
   const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
   const [knowledgeInitialRoomId, setKnowledgeInitialRoomId] = useState<string | null>(null);
   const [knowledgeFocusEntryId, setKnowledgeFocusEntryId] = useState<string | null>(null);
@@ -347,6 +350,8 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
         connectionStatus={ops.connectionStatus}
         onOpenAvatarModal={() => setAvatarModalOpen(true)}
         onOpenKnowledge={() => handleOpenKnowledge(undefined, selectedRoomId ?? undefined)}
+        onOpenTeamModal={() => setTeamModalOpen(true)}
+        onLogout={onLogout}
         onOpenKiosk={onOpenKiosk}
         onRefresh={() => void ops.refreshState(true)}
       />
@@ -717,6 +722,13 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
         onCreate={ops.createKnowledge}
         onUpdate={ops.editKnowledge}
         onDelete={ops.removeKnowledge}
+      />
+
+      {/* Modal Gerenciar Equipe / + Técnico */}
+      <TeamManagerModal
+        open={teamModalOpen}
+        onClose={() => setTeamModalOpen(false)}
+        onMemberCreated={() => void ops.refreshState(false)}
       />
 
       {/* Toast flutuante com ação Desfazer */}

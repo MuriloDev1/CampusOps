@@ -12,6 +12,7 @@ import {
 } from '@campusops/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { requireAuth } from '../lib/auth.js';
 import { AppError } from '../lib/errors.js';
 import { USER_WITH_ROOM_INCLUDE, toUserDTO } from '../lib/serializers.js';
 import type { RealtimeHub } from '../lib/socket.js';
@@ -140,6 +141,7 @@ export function registerUserRoutes(
   });
 
   app.patch('/api/users/:id/location', async (request): Promise<UserDTO> => {
+    requireAuth(request);
     const { id } = userIdParamsSchema.parse(request.params);
     const body = updateLocationBodySchema.parse(request.body);
     const targetRoomId = (body.currentRoomId ?? body.roomId)!;
@@ -149,6 +151,7 @@ export function registerUserRoutes(
   });
 
   app.patch('/api/users/:id/status', async (request): Promise<UserDTO> => {
+    requireAuth(request);
     const { id } = userIdParamsSchema.parse(request.params);
     const body = updateStatusBodySchema.parse(request.body);
 
@@ -176,6 +179,7 @@ export function registerUserRoutes(
   });
 
   app.patch('/api/users/:id/avatar', async (request): Promise<UserDTO> => {
+    requireAuth(request);
     const { id } = userIdParamsSchema.parse(request.params);
     const avatarConfig: AvatarConfig = updateAvatarBodySchema.parse(request.body);
 

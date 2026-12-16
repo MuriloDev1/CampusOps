@@ -2,6 +2,7 @@ import { KnowledgeCategory, type Prisma, type PrismaClient } from '@prisma/clien
 import type { KnowledgeEntryDTO } from '@campusops/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { requireAuth } from '../lib/auth.js';
 import { AppError } from '../lib/errors.js';
 import { KNOWLEDGE_INCLUDE, toKnowledgeEntryDTO } from '../lib/serializers.js';
 import type { RealtimeHub } from '../lib/socket.js';
@@ -104,6 +105,7 @@ export function registerKnowledgeRoutes(
   });
 
   app.post('/api/knowledge', async (request, reply): Promise<KnowledgeEntryDTO> => {
+    requireAuth(request);
     const body = createKnowledgeBodySchema.parse(request.body);
 
     const user = await prisma.user.findUnique({
@@ -145,6 +147,7 @@ export function registerKnowledgeRoutes(
   });
 
   app.patch('/api/knowledge/:id', async (request): Promise<KnowledgeEntryDTO> => {
+    requireAuth(request);
     const { id } = knowledgeIdParamsSchema.parse(request.params);
     const body = updateKnowledgeBodySchema.parse(request.body);
 
@@ -201,6 +204,7 @@ export function registerKnowledgeRoutes(
   });
 
   app.delete('/api/knowledge/:id', async (request): Promise<{ deleted: true; id: string }> => {
+    requireAuth(request);
     const { id } = knowledgeIdParamsSchema.parse(request.params);
     const existing = await prisma.knowledgeEntry.findUnique({
       where: { id },

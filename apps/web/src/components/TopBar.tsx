@@ -2,19 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronDown,
+  LogOut,
   Monitor,
   Palette,
   Radio,
   RefreshCw,
-  UserCheck,
+  Users,
   WifiOff,
 } from 'lucide-react';
 import type { UserDTO } from '@campusops/shared';
 import type { ConnectionStatus } from '../hooks/useCampusOpsState.js';
 import { STATUS_PRESENTATION, formatCompactRoomLabel } from '../lib/statusTokens.js';
-
-const SHOW_USER_SWITCHER =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_USER_SWITCHER === 'true';
 
 interface TopBarProps {
   users: UserDTO[];
@@ -23,17 +21,19 @@ interface TopBarProps {
   connectionStatus: ConnectionStatus;
   onOpenAvatarModal: () => void;
   onOpenKnowledge?: () => void;
+  onOpenTeamModal?: () => void;
+  onLogout?: () => void;
   onOpenKiosk: () => void;
   onRefresh: () => void;
 }
 
 export function TopBar({
-  users,
   activeUser,
-  onSelectUser,
   connectionStatus,
   onOpenAvatarModal,
   onOpenKnowledge,
+  onOpenTeamModal,
+  onLogout,
   onOpenKiosk,
   onRefresh,
 }: TopBarProps) {
@@ -204,6 +204,21 @@ export function TopBar({
                     Modo Kiosk (TV)
                   </button>
 
+                  {onOpenTeamModal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenTeamModal();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-[3px] px-2.5 py-2 text-left text-xs font-semibold text-slate-100 transition hover:bg-ink-800 hover:text-accent"
+                    >
+                      <Users className="h-4 w-4 text-accent" />
+                      Gerenciar Equipe / + Técnico
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     role="menuitem"
@@ -218,31 +233,20 @@ export function TopBar({
                   </button>
                 </div>
 
-                {/* Seletor de usuário oculto atrás da flag de dev */}
-                {SHOW_USER_SWITCHER && users.length > 0 && (
+                {onLogout && (
                   <div className="mt-2 border-t-2 border-line pt-2">
-                    <label
-                      htmlFor="dev-tech-select"
-                      className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-400"
-                    >
-                      <UserCheck className="h-3.5 w-3.5 text-accent" />
-                      Trocar técnico (dev)
-                    </label>
-                    <select
-                      id="dev-tech-select"
-                      value={activeUser?.id ?? ''}
-                      onChange={(e) => {
-                        onSelectUser(e.target.value);
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
                         setMenuOpen(false);
+                        onLogout();
                       }}
-                      className="w-full rounded-[3px] border-2 border-line bg-ink-950 px-2 py-1.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
+                      className="flex w-full items-center gap-2.5 rounded-[3px] px-2.5 py-2 text-left text-xs font-bold text-alert transition hover:bg-alert/10"
                     >
-                      {users.map((user) => (
-                        <option key={user.id} value={user.id} className="bg-ink-950 text-white">
-                          {user.name} ({STATUS_PRESENTATION[user.status].shortLabel})
-                        </option>
-                      ))}
-                    </select>
+                      <LogOut className="h-4 w-4" />
+                      Trocar Técnico / Sair
+                    </button>
                   </div>
                 )}
               </div>

@@ -37,12 +37,16 @@ export type HairStyle =
   | 'LONG'
   | 'PONYTAIL'
   | 'BUN'
+  | 'TWISTS_STRAIGHT'
+  | 'BEDHEAD'
+  | 'JEWFRO'
+  | 'BUZZCUT'
   | 'CAP'
   | 'BALD';
 
 export type FacialHairStyle = 'NONE' | 'STUBBLE' | 'GOATEE' | 'FULL_BEARD';
 
-export type AvatarAccessory = 'NONE' | 'GLASSES' | 'HEADSET' | 'BEANIE';
+export type AvatarAccessory = 'NONE' | 'GLASSES' | 'HEADSET' | 'BEANIE' | 'SANTA_HAT';
 
 export type AvatarHandItem = 'TABLET' | 'COFFEE' | 'LAPTOP' | 'CABLE';
 
@@ -86,12 +90,40 @@ export interface UserSummaryDTO {
 
 export interface UserDTO extends UserSummaryDTO {
   role: UserRole;
+  email?: string | null;
   currentRoom?: {
     id: string;
     code: string;
     name: string;
     floorId: string;
   } | null;
+}
+
+export interface AuthMemberDTO {
+  id: string;
+  name: string;
+  username: string;
+  role: UserRole;
+  email?: string | null;
+  avatarColor: string;
+  avatarConfig: AvatarConfig;
+  hasPin: boolean;
+}
+
+export interface AuthLoginPayload {
+  userId: string;
+  pin: string;
+}
+
+export interface AuthLoginResponse {
+  token: string;
+  user: UserDTO;
+}
+
+export interface CreateMemberPayload {
+  name: string;
+  role?: UserRole;
+  email?: string | null;
 }
 
 export interface ShiftHandoffDTO {
