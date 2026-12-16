@@ -105,6 +105,7 @@ export const FLOOR_WITH_ROOMS_INCLUDE = {
     orderBy: { code: 'asc' as const },
     include: {
       users: {
+        where: { isActive: true },
         orderBy: { name: 'asc' as const },
         select: USER_SUMMARY_SELECT,
       },

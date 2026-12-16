@@ -468,10 +468,16 @@ export function RoomDetailDrawer({
                 ? Array.from(new Set(ev.matchedKeywords.map(formatTiKeywordTag)))
                 : [];
 
+              const displayTitle = ev.title.replace(/^Noturno\s*·\s*/i, '').trim();
+              const isDuplicateTurma =
+                Boolean(meta.turma) &&
+                meta.turma!.trim().toLowerCase() === displayTitle.toLowerCase();
+              const visibleTurma = isDuplicateTurma ? null : meta.turma;
+
               return (
                 <div
                   key={ev.id}
-                  className={`rounded-[3px] border-2 bg-ink-800 p-3 ${
+                  className={`min-w-0 overflow-hidden rounded-[3px] border-2 bg-ink-800 p-3 ${
                     isNow
                       ? 'border-onsite'
                       : isSoonPending
@@ -483,8 +489,8 @@ export function RoomDetailDrawer({
                             : 'border-line'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <span className="font-mono-num font-bold text-slate-100">
                         {ev.timeRangeLabel ?? `${formatTime(ev.startsAt)}–${formatTime(ev.endsAt)}`}
                       </span>
@@ -496,7 +502,7 @@ export function RoomDetailDrawer({
                     </div>
                     {isTiPrep ? (
                       <span
-                        className={`rounded-[2px] px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`shrink-0 rounded-[2px] px-1.5 py-0.5 text-[10px] font-bold ${
                           ev.prepStatus === 'PENDING'
                             ? 'bg-warn text-ink-950'
                             : ev.prepStatus === 'ASSUMED'
@@ -511,42 +517,56 @@ export function RoomDetailDrawer({
                             : '● Pronto'}
                       </span>
                     ) : isWellness ? (
-                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-500/50 bg-cyan-950/60 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-cyan-500/50 bg-cyan-950/60 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
                         <Sparkles className="h-2.5 w-2.5" />
                         Bem-Estar / Limpeza
                       </span>
                     ) : (
-                      <span className="rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                      <span className="shrink-0 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
                         ○ Aula
                       </span>
                     )}
                   </div>
-                  <p className="mt-1.5 text-xs font-bold text-white">
-                    {ev.title.replace(/^Noturno\s*·\s*/i, '')}
+                  <p
+                    className="mt-1.5 line-clamp-2 break-words [overflow-wrap:anywhere] text-xs font-bold leading-snug text-white"
+                    title={displayTitle}
+                  >
+                    {displayTitle}
                   </p>
 
-                  {(meta.turma || meta.solicitante || meta.responsavel || meta.extra) && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
-                      {meta.turma && (
-                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-200">
-                          <GraduationCap className="h-2.5 w-2.5 text-accent" />
-                          {meta.turma}
+                  {(visibleTurma || meta.solicitante || meta.responsavel || meta.extra) && (
+                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-[10px]">
+                      {visibleTurma && (
+                        <span
+                          className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-200"
+                          title={visibleTurma}
+                        >
+                          <GraduationCap className="h-2.5 w-2.5 shrink-0 text-accent" />
+                          <span className="truncate">{visibleTurma}</span>
                         </span>
                       )}
                       {meta.solicitante && (
-                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-300">
-                          <User className="h-2.5 w-2.5 text-slate-400" />
-                          {meta.solicitante}
+                        <span
+                          className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-300"
+                          title={meta.solicitante}
+                        >
+                          <User className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{meta.solicitante}</span>
                         </span>
                       )}
                       {meta.responsavel && (
-                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-400">
-                          <Building2 className="h-2.5 w-2.5 text-slate-500" />
-                          {meta.responsavel}
+                        <span
+                          className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-400"
+                          title={meta.responsavel}
+                        >
+                          <Building2 className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                          <span className="truncate">{meta.responsavel}</span>
                         </span>
                       )}
                       {meta.extra && (
-                        <p className="w-full text-[11px] text-slate-400">{meta.extra}</p>
+                        <p className="w-full break-words [overflow-wrap:anywhere] text-[11px] text-slate-400">
+                          {meta.extra}
+                        </p>
                       )}
                     </div>
                   )}

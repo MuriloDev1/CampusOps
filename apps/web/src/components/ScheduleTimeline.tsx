@@ -339,10 +339,14 @@ export function ScheduleTimeline({
     })();
 
     const cleanTitle = stripRedundantRoomPrefix(ev.title, roomCode);
+    const visibleTurma =
+      meta.turma && meta.turma.trim().toLowerCase() !== cleanTitle.trim().toLowerCase()
+        ? meta.turma
+        : null;
     const uniqueTags = isTiPrep
       ? Array.from(new Set(ev.matchedKeywords.map(formatTiKeywordTag)))
       : [];
-    const hasMeta = Boolean(meta.turma || meta.solicitante || meta.responsavel || meta.extra || uniqueTags.length > 0);
+    const hasMeta = Boolean(visibleTurma || meta.solicitante || meta.responsavel || meta.extra || uniqueTags.length > 0);
     const isExpanded = Boolean(expandedCardIds[ev.id]);
 
     // Borda esquerda colorida por estado
@@ -375,7 +379,7 @@ export function ScheduleTimeline({
             toggleExpanded(ev.id);
           }
         }}
-        className={`rounded-[3px] border border-line border-l-4 ${leftBorderClass} bg-ink-800 px-2.5 py-2 transition ${
+        className={`min-w-0 overflow-hidden rounded-[3px] border border-line border-l-4 ${leftBorderClass} bg-ink-800 px-2.5 py-2 transition ${
           ev.room ? 'cursor-pointer hover:border-accent/70 hover:bg-ink-800/90' : ''
         } ${isPast && daySelection === 'today' ? 'opacity-70' : ''}`}
       >
@@ -425,8 +429,11 @@ export function ScheduleTimeline({
         </div>
 
         {/* Linha 2: Título/Evento + Badge TI / Bem-Estar + Expandir metadados */}
-        <div className="mt-1 flex items-start justify-between gap-2">
-          <p className="min-w-0 flex-1 text-xs font-bold leading-snug text-white">
+        <div className="mt-1 flex min-w-0 items-start justify-between gap-2">
+          <p
+            className="min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-xs font-bold leading-snug text-white"
+            title={cleanTitle}
+          >
             {cleanTitle}
           </p>
 
@@ -471,36 +478,52 @@ export function ScheduleTimeline({
         </div>
 
         {/* Resumo discreto (1 linha) quando recolhido */}
-        {!isExpanded && (meta.solicitante || meta.turma) && (
-          <p className="mt-0.5 truncate text-[10px] text-slate-400">
-            {[meta.turma, meta.solicitante, meta.responsavel].filter(Boolean).join(' · ')}
+        {!isExpanded && (meta.solicitante || visibleTurma || meta.responsavel) && (
+          <p
+            className="mt-0.5 truncate text-[10px] text-slate-400"
+            title={[visibleTurma, meta.solicitante, meta.responsavel].filter(Boolean).join(' · ')}
+          >
+            {[visibleTurma, meta.solicitante, meta.responsavel].filter(Boolean).join(' · ')}
           </p>
         )}
 
         {/* Metadados expandidos ao clicar */}
         {isExpanded && hasMeta && (
-          <div className="mt-1.5 space-y-1.5 border-t border-line/70 pt-1.5 text-[11px]">
-            <div className="flex flex-wrap items-center gap-1">
-              {meta.turma && (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-200">
+          <div className="mt-1.5 min-w-0 space-y-1.5 border-t border-line/70 pt-1.5 text-[11px]">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {visibleTurma && (
+                <span
+                  className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-200"
+                  title={visibleTurma}
+                >
                   <GraduationCap className="h-3 w-3 shrink-0 text-accent" />
-                  {meta.turma}
+                  <span className="truncate">{visibleTurma}</span>
                 </span>
               )}
               {meta.solicitante && (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-300">
+                <span
+                  className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-300"
+                  title={meta.solicitante}
+                >
                   <User className="h-3 w-3 shrink-0 text-slate-400" />
-                  {meta.solicitante}
+                  <span className="truncate">{meta.solicitante}</span>
                 </span>
               )}
               {meta.responsavel && (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-400">
+                <span
+                  className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-400"
+                  title={meta.responsavel}
+                >
                   <Building2 className="h-3 w-3 shrink-0 text-slate-500" />
-                  {meta.responsavel}
+                  <span className="truncate">{meta.responsavel}</span>
                 </span>
               )}
             </div>
-            {meta.extra && <p className="text-[11px] leading-snug text-slate-400">{meta.extra}</p>}
+            {meta.extra && (
+              <p className="break-words [overflow-wrap:anywhere] text-[11px] leading-snug text-slate-400">
+                {meta.extra}
+              </p>
+            )}
             {uniqueTags.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {uniqueTags.map((tag) => (

@@ -45,8 +45,8 @@ export function MiniAvatar({
         ctx.clearRect(0, 0, 32, 32);
 
         if (cropHead) {
-          // Recorta cabeça + ombros (x:16..48, y:0..32) do sprite 64x64
-          ctx.drawImage(temp, 16, 0, 32, 32, 0, 0, 32, 32);
+          // Recorta cabeça + ombros (x:16..48, y:4..36) do sprite 64x64 (compatível com LPC e fallback)
+          ctx.drawImage(temp, 16, 4, 32, 32, 0, 0, 32, 32);
         } else {
           ctx.drawImage(temp, 0, 0, 64, 64, 0, 0, 32, 32);
         }

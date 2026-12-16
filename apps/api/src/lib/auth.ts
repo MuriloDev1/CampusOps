@@ -113,3 +113,15 @@ export function requireAuth(request: FastifyRequest): { userId: string; role: st
   }
   return { userId: payload.sub, role: payload.role };
 }
+
+export function requireAdmin(request: FastifyRequest): { userId: string; role: string } {
+  const auth = requireAuth(request);
+  if (auth.role !== 'ADMIN') {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      'Apenas usuários com cargo Admin TI podem gerenciar membros da equipe.',
+    );
+  }
+  return auth;
+}

@@ -3,9 +3,13 @@ import {
   ArrowLeft,
   Delete,
   KeyRound,
+  Lock,
   Monitor,
   Radio,
+  RotateCcw,
+  Shield,
   ShieldCheck,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -13,9 +17,11 @@ import {
 import type { AuthMemberDTO, UserDTO, UserRole } from '@campusops/shared';
 import {
   createAuthMember,
+  deleteAuthMember,
   fetchAuthMembers,
   loginWithPin,
   setStoredAuthSession,
+  updateAuthMember,
 } from '../lib/api.js';
 import { MiniAvatar } from './MiniAvatar.js';
 
@@ -37,13 +43,6 @@ export function TeamLoginScreen({ onAuthenticated, onOpenKiosk }: TeamLoginScree
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [submittingPin, setSubmittingPin] = useState(false);
-
-  const [creatingMember, setCreatingMember] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newRole, setNewRole] = useState<UserRole>('TECHNICIAN');
-  const [newEmail, setNewEmail] = useState('');
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [savingMember, setSavingMember] = useState(false);
 
   const loadMembers = useCallback(async () => {
     setLoading(true);
@@ -122,36 +121,6 @@ export function TeamLoginScreen({ onAuthenticated, onOpenKiosk }: TeamLoginScree
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedMember, submittingPin, handleDigit, handleBackspace]);
 
-  const handleCreateMember = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) {
-      setCreateError('Informe o nome do técnico.');
-      return;
-    }
-    setSavingMember(true);
-    setCreateError(null);
-    try {
-      const created = await createAuthMember({
-        name: newName.trim(),
-        role: newRole,
-        email: newEmail.trim() || null,
-      });
-      setMembers((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-      setNewName('');
-      setNewEmail('');
-      setNewRole('TECHNICIAN');
-      setCreatingMember(false);
-      // Já abre o teclado de criação de PIN para o novo técnico entrar na hora
-      setSelectedMember(created);
-      setPin('');
-      setPinError(null);
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Erro ao cadastrar técnico.');
-    } finally {
-      setSavingMember(false);
-    }
-  };
-
   return (
     <div className="flex min-h-screen flex-col bg-ink-950 text-slate-100 select-none">
       {/* Topo */}
@@ -181,8 +150,8 @@ export function TeamLoginScreen({ onAuthenticated, onOpenKiosk }: TeamLoginScree
       </header>
 
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 py-6 sm:px-6">
-        {/* Tela 2: Teclado Numérico de PIN */}
         {selectedMember ? (
+          /* Teclado Numérico de PIN */
           <div className="panel-surface mx-auto w-full max-w-sm p-5">
             <button
               type="button"
@@ -274,99 +243,8 @@ export function TeamLoginScreen({ onAuthenticated, onOpenKiosk }: TeamLoginScree
               </div>
             </div>
           </div>
-        ) : creatingMember ? (
-          /* Tela 3: Cadastro Rápido de Novo Técnico */
-          <div className="panel-surface mx-auto w-full max-w-md p-5">
-            <div className="mb-4 flex items-center justify-between border-b-2 border-line pb-3">
-              <div className="flex items-center gap-2">
-                <UserPlus className="h-5 w-5 text-accent" />
-                <h2 className="font-display text-base font-bold text-white">Novo Técnico</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreatingMember(false)}
-                className="rounded-[3px] border border-line bg-ink-900 p-1 text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={(e) => void handleCreateMember(e)} className="space-y-3.5">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-300">
-                  Nome completo *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Ex.: Ana Paula Silva"
-                  className="w-full rounded-[3px] border-2 border-line bg-ink-950 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-300">Cargo</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(['TECHNICIAN', 'ADMIN'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setNewRole(r)}
-                      className={`rounded-[3px] border-2 px-3 py-2 text-xs font-bold transition ${
-                        newRole === r
-                          ? 'border-accent bg-ink-800 text-white'
-                          : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500'
-                      }`}
-                    >
-                      {roleLabel(r)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-300">
-                  E-mail (opcional)
-                </label>
-                <input
-                  type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="tecnico@escola.edu.br"
-                  className="w-full rounded-[3px] border-2 border-line bg-ink-950 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                />
-              </div>
-
-              {createError && (
-                <p className="rounded-[3px] border border-alert/60 bg-alert/10 px-3 py-2 text-xs font-bold text-alert">
-                  {createError}
-                </p>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={savingMember}
-                  onClick={() => setCreatingMember(false)}
-                  className="btn-hard border-2 border-line bg-ink-800 px-3.5 py-2 text-xs font-semibold text-slate-300"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMember}
-                  className="btn-hard inline-flex items-center gap-1.5 border-2 border-accent bg-accent px-4 py-2 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  {savingMember ? 'Cadastrando…' : 'Cadastrar e criar PIN'}
-                </button>
-              </div>
-            </form>
-          </div>
         ) : (
-          /* Tela 1: Grade de Seleção da Equipe */
+          /* Grade de Seleção da Equipe */
           <div>
             <div className="mb-5 text-center">
               <h2 className="font-display text-xl font-bold text-white sm:text-2xl">
@@ -393,55 +271,48 @@ export function TeamLoginScreen({ onAuthenticated, onOpenKiosk }: TeamLoginScree
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {members.map((member) => (
-                  <button
-                    key={member.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMember(member);
-                      setPin('');
-                      setPinError(null);
-                    }}
-                    className="panel-surface group flex flex-col items-center gap-2.5 p-4 text-center transition hover:border-accent hover:bg-ink-800 active:scale-[0.98]"
-                  >
-                    <MiniAvatar
-                      config={member.avatarConfig}
-                      fallbackColor={member.avatarColor}
-                      size={56}
-                      cropHead={true}
-                    />
-                    <div className="min-w-0 w-full">
-                      <p className="font-display truncate text-sm font-bold text-white group-hover:text-accent">
-                        {member.name}
-                      </p>
-                      <p className="mt-0.5 text-[11px] font-medium text-slate-400">
-                        {roleLabel(member.role)}
-                      </p>
-                    </div>
-                    {!member.hasPin && (
-                      <span className="rounded-[2px] border border-accent/50 bg-accent/15 px-2 py-0.5 text-[10px] font-bold text-accent">
-                        Criar PIN
-                      </span>
-                    )}
-                  </button>
-                ))}
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {members.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedMember(member);
+                        setPin('');
+                        setPinError(null);
+                      }}
+                      className="panel-surface group flex flex-col items-center gap-2.5 p-4 text-center transition hover:border-accent hover:bg-ink-800 active:scale-[0.98]"
+                    >
+                      <MiniAvatar
+                        config={member.avatarConfig}
+                        fallbackColor={member.avatarColor}
+                        size={56}
+                        cropHead={true}
+                      />
+                      <div className="w-full min-w-0">
+                        <p className="font-display truncate text-sm font-bold text-white group-hover:text-accent">
+                          {member.name}
+                        </p>
+                        <p className="mt-0.5 text-[11px] font-medium text-slate-400">
+                          {roleLabel(member.role)}
+                        </p>
+                      </div>
+                      {!member.hasPin && (
+                        <span className="rounded-[2px] border border-accent/50 bg-accent/15 px-2 py-0.5 text-[10px] font-bold text-accent">
+                          Criar PIN
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
 
-                {/* Botão + Novo Técnico */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateError(null);
-                    setCreatingMember(true);
-                  }}
-                  className="flex flex-col items-center justify-center gap-2 rounded-[4px] border-2 border-dashed border-line bg-ink-900/60 p-4 text-center text-slate-300 transition hover:border-accent hover:bg-ink-900 hover:text-accent"
-                >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-line bg-ink-950">
-                    <UserPlus className="h-5 w-5" />
-                  </div>
-                  <span className="font-display text-xs font-bold">+ Novo Técnico</span>
-                </button>
-              </div>
+                <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
+                  <Lock className="h-3.5 w-3.5" />
+                  Para cadastrar, remover técnicos ou resetar PIN, entre com um perfil{' '}
+                  <strong className="text-slate-300">Admin TI</strong>.
+                </p>
+              </>
             )}
           </div>
         )}
@@ -452,35 +323,52 @@ export function TeamLoginScreen({ onAuthenticated, onOpenKiosk }: TeamLoginScree
 
 interface TeamManagerModalProps {
   open: boolean;
+  activeUser: UserDTO | null;
   onClose: () => void;
-  onMemberCreated: () => void;
+  onMemberChanged: () => void;
 }
 
-export function TeamManagerModal({ open, onClose, onMemberCreated }: TeamManagerModalProps) {
+export function TeamManagerModal({
+  open,
+  activeUser,
+  onClose,
+  onMemberChanged,
+}: TeamManagerModalProps) {
   const [members, setMembers] = useState<AuthMemberDTO[]>([]);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState<UserRole>('TECHNICIAN');
   const [email, setEmail] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const isAdmin = activeUser?.role === 'ADMIN';
+
+  const refreshMembers = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await fetchAuthMembers();
+      setMembers(list);
+    } catch {
+      // ignora erro transitório
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
-    void fetchAuthMembers()
-      .then((list) => setMembers(list))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [open]);
+    setFeedback(null);
+    void refreshMembers();
+  }, [open, refreshMembers]);
 
   if (!open) return null;
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    setSaving(true);
-    setError(null);
+    if (!isAdmin || !name.trim()) return;
+    setBusyId('create');
+    setFeedback(null);
     try {
       const created = await createAuthMember({
         name: name.trim(),
@@ -491,11 +379,83 @@ export function TeamManagerModal({ open, onClose, onMemberCreated }: TeamManager
       setName('');
       setEmail('');
       setRole('TECHNICIAN');
-      onMemberCreated();
+      setFeedback({ tone: 'ok', text: `${created.name} adicionado(a) à equipe.` });
+      onMemberChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao cadastrar técnico.');
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao cadastrar técnico.',
+      });
     } finally {
-      setSaving(false);
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleRole = async (member: AuthMemberDTO) => {
+    if (!isAdmin) return;
+    const nextRole: UserRole = member.role === 'ADMIN' ? 'TECHNICIAN' : 'ADMIN';
+    setBusyId(`role:${member.id}`);
+    setFeedback(null);
+    try {
+      const updated = await updateAuthMember(member.id, { role: nextRole });
+      setMembers((prev) => prev.map((m) => (m.id === member.id ? updated : m)));
+      setFeedback({
+        tone: 'ok',
+        text: `${updated.name} agora é ${roleLabel(updated.role)}.`,
+      });
+      onMemberChanged();
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao alterar cargo.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleResetPin = async (member: AuthMemberDTO) => {
+    if (!isAdmin) return;
+    setBusyId(`pin:${member.id}`);
+    setFeedback(null);
+    try {
+      const updated = await updateAuthMember(member.id, { resetPin: true });
+      setMembers((prev) => prev.map((m) => (m.id === member.id ? updated : m)));
+      setFeedback({
+        tone: 'ok',
+        text: `PIN de ${updated.name} resetado — criará um novo no próximo acesso.`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao resetar PIN.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemove = async (member: AuthMemberDTO) => {
+    if (!isAdmin || member.id === activeUser?.id) return;
+    setBusyId(`del:${member.id}`);
+    setFeedback(null);
+    try {
+      const res = await deleteAuthMember(member.id);
+      setMembers((prev) => prev.filter((m) => m.id !== member.id));
+      setFeedback({
+        tone: 'ok',
+        text: res.softDeleted
+          ? `${member.name} desativado(a) (histórico preservado no banco).`
+          : `${member.name} removido(a) da equipe.`,
+      });
+      onMemberChanged();
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao remover membro.',
+      });
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -503,17 +463,17 @@ export function TeamManagerModal({ open, onClose, onMemberCreated }: TeamManager
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
+        if (e.target === e.currentTarget && !busyId) onClose();
       }}
     >
-      <div className="panel-surface flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden select-none">
+      <div className="panel-surface flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden select-none">
         <div className="flex items-center justify-between border-b-2 border-line bg-ink-950 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-accent" />
             <div>
               <h2 className="font-display text-base font-bold text-white">Gerenciar Equipe</h2>
               <p className="text-xs text-slate-400">
-                Cadastre novos técnicos para acesso rápido por PIN
+                Controle de membros ativos, cargos e PINs de acesso
               </p>
             </div>
           </div>
@@ -527,51 +487,76 @@ export function TeamManagerModal({ open, onClose, onMemberCreated }: TeamManager
         </div>
 
         <div className="space-y-4 overflow-y-auto p-5">
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="space-y-3 rounded-[4px] border-2 border-line bg-ink-950 p-3.5"
-          >
-            <h3 className="font-display flex items-center gap-1.5 text-xs font-bold text-accent">
-              <UserPlus className="h-4 w-4" />
-              Adicionar técnico à equipe
-            </h3>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Nome completo *"
-                className="rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-              />
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
-              >
-                <option value="TECHNICIAN">Técnico TI</option>
-                <option value="ADMIN">Admin TI</option>
-              </select>
+          {/* Aviso de permissão para Técnico TI */}
+          {!isAdmin ? (
+            <div className="flex items-start gap-2.5 rounded-[4px] border-2 border-warn/60 bg-warn/10 p-3.5 text-xs text-warn">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <p className="font-bold">Acesso restrito a Admin TI</p>
+                <p className="mt-0.5 text-slate-300">
+                  Seu perfil atual é <strong>Técnico TI</strong>. Apenas administradores podem
+                  cadastrar novos técnicos, alterar cargos, resetar PINs ou desativar perfis.
+                </p>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="E-mail (opcional)"
-                className="flex-1 rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={saving}
-                className="btn-hard inline-flex shrink-0 items-center gap-1.5 border-2 border-accent bg-accent px-3.5 py-1.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                {saving ? 'Salvando…' : 'Adicionar'}
-              </button>
+          ) : (
+            <form
+              onSubmit={(e) => void handleCreate(e)}
+              className="space-y-3 rounded-[4px] border-2 border-line bg-ink-950 p-3.5"
+            >
+              <h3 className="font-display flex items-center gap-1.5 text-xs font-bold text-accent">
+                <UserPlus className="h-4 w-4" />
+                + Novo Técnico
+              </h3>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Nome completo *"
+                  className="rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+                />
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
+                >
+                  <option value="TECHNICIAN">Técnico TI</option>
+                  <option value="ADMIN">Admin TI</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="E-mail (opcional)"
+                  className="flex-1 rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={busyId !== null}
+                  className="btn-hard inline-flex shrink-0 items-center gap-1.5 border-2 border-accent bg-accent px-3.5 py-1.5 text-xs font-bold text-ink-950 transition hover:bg-accent-strong disabled:opacity-60"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  {busyId === 'create' ? 'Salvando…' : 'Adicionar'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {feedback && (
+            <div
+              className={`rounded-[3px] border px-3 py-2 text-xs font-bold ${
+                feedback.tone === 'error'
+                  ? 'border-alert/60 bg-alert/10 text-alert'
+                  : 'border-ok/60 bg-ok/10 text-ok'
+              }`}
+            >
+              {feedback.text}
             </div>
-            {error && <p className="text-xs font-bold text-alert">{error}</p>}
-          </form>
+          )}
 
           <div>
             <h3 className="font-display mb-2 text-xs font-bold text-slate-300">
@@ -580,39 +565,100 @@ export function TeamManagerModal({ open, onClose, onMemberCreated }: TeamManager
             {loading ? (
               <p className="text-xs text-slate-400">Carregando…</p>
             ) : (
-              <div className="space-y-1.5">
-                {members.map((m) => (
-                  <div
-                    key={m.id}
-                    className="flex items-center justify-between gap-2 rounded-[3px] border border-line bg-ink-950 px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <MiniAvatar
-                        config={m.avatarConfig}
-                        fallbackColor={m.avatarColor}
-                        size={32}
-                        cropHead={true}
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-white">{m.name}</p>
-                        <p className="truncate text-[11px] text-slate-400">
-                          {roleLabel(m.role)}
-                          {m.email ? ` · ${m.email}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-[2px] px-2 py-0.5 text-[10px] font-bold ${
-                        m.hasPin
-                          ? 'bg-ok/15 text-ok'
-                          : 'border border-accent/40 bg-accent/10 text-accent'
-                      }`}
+              <div className="space-y-2">
+                {members.map((m) => {
+                  const isSelf = m.id === activeUser?.id;
+                  return (
+                    <div
+                      key={m.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-line bg-ink-950 px-3 py-2"
                     >
-                      <ShieldCheck className="h-3 w-3" />
-                      {m.hasPin ? 'PIN ativo' : '1º acesso'}
-                    </span>
-                  </div>
-                ))}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <MiniAvatar
+                          config={m.avatarConfig}
+                          fallbackColor={m.avatarColor}
+                          size={34}
+                          cropHead={true}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-bold text-white">{m.name}</p>
+                            {isSelf && (
+                              <span className="rounded-[2px] bg-accent/20 px-1.5 py-0.5 text-[9px] font-bold text-accent">
+                                Você
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                            <span
+                              className={
+                                m.role === 'ADMIN' ? 'font-bold text-accent' : 'text-slate-400'
+                              }
+                            >
+                              {roleLabel(m.role)}
+                            </span>
+                            <span>·</span>
+                            <span className={m.hasPin ? 'text-ok' : 'text-warn'}>
+                              {m.hasPin ? 'PIN ativo' : '1º acesso'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {isAdmin ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            onClick={() => void handleToggleRole(m)}
+                            className="inline-flex items-center gap-1 rounded-[3px] border border-line bg-ink-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-accent hover:text-accent disabled:opacity-50"
+                            title={`Alterar cargo para ${m.role === 'ADMIN' ? 'Técnico TI' : 'Admin TI'}`}
+                          >
+                            <Shield className="h-3 w-3" />
+                            {m.role === 'ADMIN' ? 'Tornar Técnico' : 'Tornar Admin'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busyId !== null || !m.hasPin}
+                            onClick={() => void handleResetPin(m)}
+                            className="inline-flex items-center gap-1 rounded-[3px] border border-line bg-ink-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-warn hover:text-warn disabled:opacity-40"
+                            title="Resetar PIN para novo cadastro no próximo acesso"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Resetar PIN
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busyId !== null || isSelf}
+                            onClick={() => void handleRemove(m)}
+                            className="inline-flex items-center gap-1 rounded-[3px] border border-line bg-ink-900 px-2 py-1 text-[11px] font-semibold text-alert transition hover:border-alert hover:bg-alert/10 disabled:opacity-35"
+                            title={
+                              isSelf
+                                ? 'Você não pode remover o próprio perfil'
+                                : 'Desativar / Remover técnico da equipe'
+                            }
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Remover
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-[2px] px-2 py-0.5 text-[10px] font-bold ${
+                            m.hasPin
+                              ? 'bg-ok/15 text-ok'
+                              : 'border border-accent/40 bg-accent/10 text-accent'
+                          }`}
+                        >
+                          <ShieldCheck className="h-3 w-3" />
+                          {m.hasPin ? 'PIN ativo' : '1º acesso'}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

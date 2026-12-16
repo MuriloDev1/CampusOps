@@ -727,8 +727,9 @@ export function OperationsPage({ ops, onOpenKiosk, onLogout }: OperationsPagePro
       {/* Modal Gerenciar Equipe / + Técnico */}
       <TeamManagerModal
         open={teamModalOpen}
+        activeUser={ops.activeUser}
         onClose={() => setTeamModalOpen(false)}
-        onMemberCreated={() => void ops.refreshState(false)}
+        onMemberChanged={() => void ops.refreshState(false)}
       />
 
       {/* Toast flutuante com ação Desfazer */}

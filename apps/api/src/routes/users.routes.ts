@@ -134,6 +134,7 @@ export function registerUserRoutes(
 ): void {
   app.get('/api/users', async (): Promise<UserDTO[]> => {
     const users = await prisma.user.findMany({
+      where: { isActive: true },
       orderBy: { name: 'asc' },
       include: USER_WITH_ROOM_INCLUDE,
     });

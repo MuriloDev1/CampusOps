@@ -126,6 +126,13 @@ export interface CreateMemberPayload {
   email?: string | null;
 }
 
+export interface UpdateMemberPayload {
+  name?: string;
+  role?: UserRole;
+  isActive?: boolean;
+  resetPin?: boolean;
+}
+
 export interface ShiftHandoffDTO {
   id: string;
   roomId: string;

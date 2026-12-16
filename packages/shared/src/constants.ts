@@ -146,6 +146,10 @@ export const AVATAR_HAIR_STYLES: readonly HairStyle[] = [
   'LONG',
   'PONYTAIL',
   'BUN',
+  'TWISTS_STRAIGHT',
+  'BEDHEAD',
+  'JEWFRO',
+  'BUZZCUT',
   'CAP',
   'BALD',
 ] as const;
@@ -160,6 +164,10 @@ export const AVATAR_HAIR_STYLE_LABELS: Record<HairStyle, string> = {
   LONG: 'Longo Solto',
   PONYTAIL: 'Rabo de Cavalo',
   BUN: 'Coque',
+  TWISTS_STRAIGHT: 'Twists / Tranças',
+  BEDHEAD: 'Repicado',
+  JEWFRO: 'Volumoso',
+  BUZZCUT: 'Raspado / Buzzcut',
   CAP: 'Boné',
   BALD: 'Careca',
 };
@@ -183,6 +191,7 @@ export const AVATAR_ACCESSORIES: readonly AvatarAccessory[] = [
   'GLASSES',
   'HEADSET',
   'BEANIE',
+  'SANTA_HAT',
 ] as const;
 
 export const AVATAR_ACCESSORY_LABELS: Record<AvatarAccessory, string> = {
@@ -190,6 +199,7 @@ export const AVATAR_ACCESSORY_LABELS: Record<AvatarAccessory, string> = {
   GLASSES: 'Óculos',
   HEADSET: 'Headset TI',
   BEANIE: 'Gorro',
+  SANTA_HAT: 'Gorro de Natal',
 };
 
 export const AVATAR_HAND_ITEMS: readonly AvatarHandItem[] = [

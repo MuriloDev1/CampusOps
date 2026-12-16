@@ -32,6 +32,7 @@ export function registerStateRoutes(app: FastifyInstance, prisma: PrismaClient):
         include: FLOOR_WITH_ROOMS_INCLUDE,
       }),
       prisma.user.findMany({
+        where: { isActive: true },
         orderBy: { name: 'asc' },
         include: USER_WITH_ROOM_INCLUDE,
       }),

@@ -4,6 +4,7 @@ import {
   Check,
   Coffee,
   Dices,
+  Gift,
   Glasses,
   HardHat,
   Headphones,
@@ -42,14 +43,17 @@ import type { SpriteDirection } from '../pixi/iso.js';
 
 const PREVIEW_DIRECTIONS: readonly SpriteDirection[] = [
   'south-east',
-  'south',
   'south-west',
-  'west',
   'north-west',
-  'north',
   'north-east',
-  'east',
 ] as const;
+
+const DIRECTION_LABELS: Record<string, string> = {
+  'south-east': 'Frente (Sul)',
+  'south-west': 'Esquerda (Oeste)',
+  'north-west': 'Costas (Norte)',
+  'north-east': 'Direita (Leste)',
+};
 
 interface AvatarCustomizerModalProps {
   open: boolean;
@@ -61,8 +65,10 @@ interface AvatarCustomizerModalProps {
 
 function HairStyleIcon({ style }: { style: HairStyle }) {
   if (style === 'CAP') return <HardHat className="h-3.5 w-3.5 shrink-0" />;
-  if (style === 'CURLY' || style === 'AFRO') return <Sparkles className="h-3.5 w-3.5 shrink-0" />;
-  if (style === 'PONYTAIL' || style === 'LONG' || style === 'MEDIUM' || style === 'BUN') {
+  if (style === 'CURLY' || style === 'AFRO' || style === 'JEWFRO' || style === 'TWISTS_STRAIGHT') {
+    return <Sparkles className="h-3.5 w-3.5 shrink-0" />;
+  }
+  if (style === 'PONYTAIL' || style === 'LONG' || style === 'MEDIUM' || style === 'BUN' || style === 'BEDHEAD') {
     return <Wind className="h-3.5 w-3.5 shrink-0" />;
   }
   return <User className="h-3.5 w-3.5 shrink-0" />;
@@ -72,6 +78,7 @@ function AccessoryIcon({ accessory }: { accessory: AvatarAccessory }) {
   if (accessory === 'GLASSES') return <Glasses className="h-3.5 w-3.5 shrink-0" />;
   if (accessory === 'HEADSET') return <Headphones className="h-3.5 w-3.5 shrink-0" />;
   if (accessory === 'BEANIE') return <HardHat className="h-3.5 w-3.5 shrink-0" />;
+  if (accessory === 'SANTA_HAT') return <Gift className="h-3.5 w-3.5 shrink-0 text-red-400" />;
   return <X className="h-3.5 w-3.5 shrink-0 opacity-60" />;
 }
 
@@ -181,7 +188,7 @@ export function AvatarCustomizerModal({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="panel-surface flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden">
+      <div className="panel-surface flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden select-none">
         {/* Cabeçalho */}
         <div className="flex items-center justify-between border-b-2 border-line bg-ink-950 px-5 py-3.5">
           <div>
@@ -271,7 +278,7 @@ export function AvatarCustomizerModal({
                 Girar
               </button>
               <span className="font-mono-num rounded-[3px] border border-line bg-ink-950 px-2.5 py-1 text-[11px] text-slate-400">
-                {currentDirection}
+                {DIRECTION_LABELS[currentDirection] ?? currentDirection}
               </span>
               <button
                 type="button"
@@ -478,7 +485,7 @@ export function AvatarCustomizerModal({
               <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
                 Acessório
               </span>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {AVATAR_ACCESSORIES.map((acc) => {
                   const selected = activeAccessory === acc;
                   return (

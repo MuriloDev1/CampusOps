@@ -15,6 +15,7 @@ import type {
   TechnicianStatus,
   UpdateHandoffPayload,
   UpdateKnowledgePayload,
+  UpdateMemberPayload,
   UpdateSchedulePrepPayload,
   UserDTO,
 } from '@campusops/shared';
@@ -153,6 +154,25 @@ export function createAuthMember(payload: CreateMemberPayload): Promise<AuthMemb
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export function updateAuthMember(
+  memberId: string,
+  payload: UpdateMemberPayload,
+): Promise<AuthMemberDTO> {
+  return requestJson<AuthMemberDTO>(`/api/auth/members/${encodeURIComponent(memberId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAuthMember(
+  memberId: string,
+): Promise<{ deleted: true; softDeleted: boolean; id: string }> {
+  return requestJson<{ deleted: true; softDeleted: boolean; id: string }>(
+    `/api/auth/members/${encodeURIComponent(memberId)}`,
+    { method: 'DELETE' },
+  );
 }
 
 export function moveTechnicianLocation(userId: string, currentRoomId: string): Promise<UserDTO> {

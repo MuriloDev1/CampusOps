@@ -9,7 +9,7 @@ import {
 } from '@campusops/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { hashPin, requireAuth, signAuthToken, verifyPin } from '../lib/auth.js';
+import { hashPin, requireAdmin, requireAuth, signAuthToken, verifyPin } from '../lib/auth.js';
 import { AppError } from '../lib/errors.js';
 import { USER_WITH_ROOM_INCLUDE, toUserDTO } from '../lib/serializers.js';
 import type { RealtimeHub } from '../lib/socket.js';
@@ -31,6 +31,26 @@ const createMemberBodySchema = z.object({
     .nullable()
     .or(z.literal('').transform(() => null)),
 });
+
+const memberIdParamsSchema = z.object({
+  id: z.string().min(1, 'ID do técnico é obrigatório'),
+});
+
+const updateMemberBodySchema = z
+  .object({
+    name: z.string().trim().min(2).max(80).optional(),
+    role: z.enum([UserRole.TECHNICIAN, UserRole.ADMIN]).optional(),
+    isActive: z.boolean().optional(),
+    resetPin: z.boolean().optional(),
+  })
+  .refine(
+    (d) =>
+      d.name !== undefined ||
+      d.role !== undefined ||
+      d.isActive !== undefined ||
+      d.resetPin === true,
+    { message: 'Informe ao menos um campo para atualizar o técnico.' },
+  );
 
 function slugifyUsername(name: string): string {
   const clean = name
@@ -122,8 +142,9 @@ export function registerAuthRoutes(
     };
   });
 
-  // Cadastro rápido de novo técnico na equipe (cria com pinHash: null)
+  // Cadastro rápido de novo técnico na equipe (restrito a Admin TI; cria com pinHash: null)
   app.post('/api/auth/members', async (request, reply): Promise<AuthMemberDTO> => {
+    requireAdmin(request);
     const body = createMemberBodySchema.parse(request.body);
 
     const baseSlug = slugifyUsername(body.name);
@@ -177,4 +198,111 @@ export function registerAuthRoutes(
       hasPin: false,
     };
   });
+
+  // Gestão de membro (Admin TI): alterar nome, cargo, desativar ou resetar PIN
+  app.patch('/api/auth/members/:id', async (request): Promise<AuthMemberDTO> => {
+    const admin = requireAdmin(request);
+    const { id } = memberIdParamsSchema.parse(request.params);
+    const body = updateMemberBodySchema.parse(request.body);
+
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, isActive: true },
+    });
+    if (!existing) {
+      throw new AppError(404, 'USER_NOT_FOUND', 'Técnico não encontrado.');
+    }
+
+    if (body.isActive === false && admin.userId === id) {
+      throw new AppError(400, 'CANNOT_DEACTIVATE_SELF', 'Você não pode desativar o seu próprio perfil.');
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.role !== undefined ? { role: body.role } : {}),
+        ...(body.isActive !== undefined
+          ? {
+              isActive: body.isActive,
+              ...(body.isActive === false ? { currentRoomId: null } : {}),
+            }
+          : {}),
+        ...(body.resetPin === true ? { pinHash: null } : {}),
+      },
+      include: USER_WITH_ROOM_INCLUDE,
+    });
+
+    const userDto = toUserDTO(updated);
+    realtime.emitTechnicianUpdated(userDto);
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      username: updated.username,
+      role: updated.role,
+      email: updated.email,
+      avatarColor: updated.avatarColor,
+      avatarConfig: userDto.avatarConfig,
+      hasPin: Boolean(updated.pinHash),
+    };
+  });
+
+  // Remover membro (Admin TI): exclui se não houver histórico vinculado, ou faz soft-delete (isActive=false)
+  app.delete(
+    '/api/auth/members/:id',
+    async (request): Promise<{ deleted: true; softDeleted: boolean; id: string }> => {
+      const admin = requireAdmin(request);
+      const { id } = memberIdParamsSchema.parse(request.params);
+
+      if (admin.userId === id) {
+        throw new AppError(400, 'CANNOT_DELETE_SELF', 'Você não pode remover o seu próprio perfil.');
+      }
+
+      const existing = await prisma.user.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          _count: {
+            select: {
+              createdHandoffs: true,
+              assignedHandoffs: true,
+              resolvedHandoffs: true,
+              preparedEvents: true,
+              createdKnowledge: true,
+              updatedKnowledge: true,
+            },
+          },
+        },
+      });
+      if (!existing) {
+        throw new AppError(404, 'USER_NOT_FOUND', 'Técnico não encontrado.');
+      }
+
+      const linkedTotal =
+        existing._count.createdHandoffs +
+        existing._count.assignedHandoffs +
+        existing._count.resolvedHandoffs +
+        existing._count.preparedEvents +
+        existing._count.createdKnowledge +
+        existing._count.updatedKnowledge;
+
+      if (linkedTotal === 0) {
+        await prisma.user.delete({ where: { id } });
+        return { deleted: true, softDeleted: false, id };
+      }
+
+      const soft = await prisma.user.update({
+        where: { id },
+        data: {
+          isActive: false,
+          currentRoomId: null,
+          pinHash: null,
+        },
+        include: USER_WITH_ROOM_INCLUDE,
+      });
+      realtime.emitTechnicianUpdated(toUserDTO(soft));
+      return { deleted: true, softDeleted: true, id };
+    },
+  );
 }

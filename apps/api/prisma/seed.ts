@@ -391,10 +391,94 @@ async function main() {
     avatarColor: string;
     avatarConfig: AvatarConfig;
     status: TechnicianStatus;
-    statusText: string;
+    statusText: string | null;
     roomCode: string;
     spawnSlotIndex: number;
   }> = [
+    {
+      username: 'apoio',
+      name: 'APOIO',
+      role: UserRole.ADMIN,
+      avatarColor: '#1E293B',
+      avatarConfig: {
+        skinTone: '#E5A97C',
+        shirtColor: '#1E293B',
+        hairStyle: 'SHORT',
+        hairColor: '#141416',
+        capColor: '#1E293B',
+        glasses: false,
+        accessory: 'HEADSET',
+        facialHair: 'NONE',
+        handItem: 'TABLET',
+      },
+      status: TechnicianStatus.AVAILABLE,
+      statusText: 'Base de Apoio TI',
+      roomCode: 'APOIO',
+      spawnSlotIndex: 0,
+    },
+    {
+      username: 'gabriel',
+      name: 'Gabriel',
+      role: UserRole.TECHNICIAN,
+      avatarColor: '#10B981',
+      avatarConfig: {
+        skinTone: '#C98758',
+        shirtColor: '#10B981',
+        hairStyle: 'UNDERCUT',
+        hairColor: '#141416',
+        capColor: '#10B981',
+        glasses: false,
+        accessory: 'NONE',
+        facialHair: 'STUBBLE',
+        handItem: 'TABLET',
+      },
+      status: TechnicianStatus.AVAILABLE,
+      statusText: null,
+      roomCode: 'APOIO',
+      spawnSlotIndex: 1,
+    },
+    {
+      username: 'gustavo',
+      name: 'Gustavo',
+      role: UserRole.ADMIN,
+      avatarColor: '#475569',
+      avatarConfig: {
+        skinTone: '#E5A97C',
+        shirtColor: '#475569',
+        hairStyle: 'SHORT',
+        hairColor: '#4A2C1A',
+        capColor: '#475569',
+        glasses: false,
+        accessory: 'NONE',
+        facialHair: 'NONE',
+        handItem: 'LAPTOP',
+      },
+      status: TechnicianStatus.AVAILABLE,
+      statusText: null,
+      roomCode: 'APOIO',
+      spawnSlotIndex: 2,
+    },
+    {
+      username: 'hudson',
+      name: 'Hudson',
+      role: UserRole.TECHNICIAN,
+      avatarColor: '#EA580C',
+      avatarConfig: {
+        skinTone: '#9B603B',
+        shirtColor: '#EA580C',
+        hairStyle: 'BUZZCUT',
+        hairColor: '#141416',
+        capColor: '#EA580C',
+        glasses: false,
+        accessory: 'NONE',
+        facialHair: 'GOATEE',
+        handItem: 'CABLE',
+      },
+      status: TechnicianStatus.AVAILABLE,
+      statusText: null,
+      roomCode: 'APOIO',
+      spawnSlotIndex: 3,
+    },
     {
       username: 'murilo',
       name: 'Murilo Carvalho',
@@ -417,90 +501,68 @@ async function main() {
       spawnSlotIndex: 0,
     },
     {
-      username: 'lucas',
-      name: 'Lucas Almeida',
-      role: UserRole.TECHNICIAN,
-      avatarColor: '#10B981',
-      avatarConfig: {
-        skinTone: '#C98758',
-        shirtColor: '#10B981',
-        hairStyle: 'CAP',
-        hairColor: '#141416',
-        capColor: '#1E293B',
-        glasses: false,
-        accessory: 'HEADSET',
-        facialHair: 'GOATEE',
-        handItem: 'LAPTOP',
-      },
-      status: TechnicianStatus.IN_TICKET,
-      statusText: 'Ligando 20 PCs e abrindo VS Code',
-      roomCode: 'Pascal',
-      spawnSlotIndex: 0,
-    },
-    {
-      username: 'rafaela',
-      name: 'Rafaela Souza',
+      username: 'murilo.franca',
+      name: 'Murilo França',
       role: UserRole.TECHNICIAN,
       avatarColor: '#9F1239',
       avatarConfig: {
-        skinTone: '#F6D1B1',
+        skinTone: '#E5A97C',
         shirtColor: '#9F1239',
-        hairStyle: 'PONYTAIL',
+        hairStyle: 'SIDE_PART',
         hairColor: '#4A2C1A',
         capColor: '#9F1239',
-        glasses: true,
-        accessory: 'GLASSES',
+        glasses: false,
+        accessory: 'NONE',
         facialHair: 'NONE',
-        handItem: 'COFFEE',
+        handItem: 'TABLET',
       },
-      status: TechnicianStatus.ROUTINE,
-      statusText: 'Testando microfone e projetor',
-      roomCode: 'B1.1',
+      status: TechnicianStatus.AVAILABLE,
+      statusText: null,
+      roomCode: 'APOIO',
       spawnSlotIndex: 1,
     },
     {
-      username: 'diego',
-      name: 'Diego Martins',
+      username: 'pedro',
+      name: 'Pedro',
       role: UserRole.TECHNICIAN,
-      avatarColor: '#475569',
+      avatarColor: '#2563EB',
       avatarConfig: {
-        skinTone: '#9B603B',
-        shirtColor: '#475569',
+        skinTone: '#F6D1B1',
+        shirtColor: '#2563EB',
         hairStyle: 'CURLY',
-        hairColor: '#141416',
-        capColor: '#475569',
+        hairColor: '#4A2C1A',
+        capColor: '#2563EB',
         glasses: false,
         accessory: 'NONE',
-        facialHair: 'FULL_BEARD',
-        handItem: 'CABLE',
+        facialHair: 'NONE',
+        handItem: 'COFFEE',
       },
-      status: TechnicianStatus.WORKBENCH,
-      statusText: 'Formatando notebook de docente',
+      status: TechnicianStatus.AVAILABLE,
+      statusText: null,
       roomCode: 'APOIO',
       spawnSlotIndex: 2,
     },
   ];
 
+  // Desativa perfis fictícios legados (preservando eventual histórico no banco)
+  await prisma.user.updateMany({
+    where: { username: { in: ['diego', 'lucas', 'rafaela'] } },
+    data: { isActive: false, currentRoomId: null },
+  });
+
   const userByUsername = new Map<string, string>();
   for (const tech of techniciansSeed) {
     const currentRoomId = roomByCode.get(tech.roomCode) ?? null;
     const avatarConfigJson = tech.avatarConfig as unknown as Prisma.InputJsonValue;
+    // Idempotente: não sobrescreve PINs, avatares ou status já configurados pela equipe
     const user = await prisma.user.upsert({
       where: { username: tech.username },
-      update: {
-        name: tech.name,
-        role: tech.role,
-        avatarColor: tech.avatarColor,
-        avatarConfig: avatarConfigJson,
-        status: tech.status,
-        statusText: tech.statusText,
-        currentRoomId,
-        spawnSlotIndex: tech.spawnSlotIndex,
-      },
+      update: {},
       create: {
         username: tech.username,
         name: tech.name,
         role: tech.role,
+        isActive: true,
         avatarColor: tech.avatarColor,
         avatarConfig: avatarConfigJson,
         status: tech.status,
@@ -511,13 +573,13 @@ async function main() {
     });
     userByUsername.set(user.username, user.id);
   }
-  console.log(`✅ ${userByUsername.size} técnicos de TI sincronizados.`);
+  console.log(`✅ ${userByUsername.size} membros reais da equipe sincronizados (PINs e avatares preservados).`);
 
   // 4. Cards iniciais de Passagem de Turno (cria apenas se o mural estiver vazio)
   const existingHandoffs = await prisma.shiftHandoff.count();
   if (existingHandoffs === 0) {
     const muriloId = userByUsername.get('murilo')!;
-    const lucasId = userByUsername.get('lucas')!;
+    const gabrielId = userByUsername.get('gabriel')!;
     const booleId = roomByCode.get('Boole')!;
     const e22Id = roomByCode.get('E2.2')!;
 
@@ -537,7 +599,7 @@ async function main() {
           alreadyTried: 'Validado volume físico e reiniciado serviço de áudio do Windows.',
           nextStep: 'Verificar seleção do dispositivo de saída HDMI padrão e testar cabo P2 reserva.',
           status: HandoffStatus.IN_PROGRESS,
-          createdById: lucasId,
+          createdById: gabrielId,
           assignedToId: muriloId,
         },
       ],
@@ -551,8 +613,8 @@ async function main() {
   const existingKnowledge = await prisma.knowledgeEntry.count();
   if (existingKnowledge === 0) {
     const muriloId = userByUsername.get('murilo')!;
-    const lucasId = userByUsername.get('lucas')!;
-    const rafaelaId = userByUsername.get('rafaela')!;
+    const gabrielId = userByUsername.get('gabriel')!;
+    const gustavoId = userByUsername.get('gustavo')!;
     const jobsId = roomByCode.get('Jobs') ?? null;
     const auditorioId = roomByCode.get('AUDITÓRIO') ?? null;
     const apoioId = roomByCode.get('APOIO') ?? null;
@@ -590,8 +652,8 @@ async function main() {
           ] as unknown as Prisma.InputJsonValue,
           tags: ['formatacao', 'sala', 'docente', 'hdmi', 'drivers', 'office'] as unknown as Prisma.InputJsonValue,
           roomId: null,
-          createdById: lucasId,
-          updatedById: lucasId,
+          createdById: gabrielId,
+          updatedById: gabrielId,
         },
         {
           title: 'Checklist de Áudio e Microfones — Auditório',
@@ -607,8 +669,8 @@ async function main() {
           ] as unknown as Prisma.InputJsonValue,
           tags: ['auditorio', 'audio', 'microfone', 'projetor', 'palestra', 'notebook'] as unknown as Prisma.InputJsonValue,
           roomId: auditorioId,
-          createdById: rafaelaId,
-          updatedById: rafaelaId,
+          createdById: gustavoId,
+          updatedById: gustavoId,
         },
         {
           title: 'Projetor / HDMI sem sinal na sala',

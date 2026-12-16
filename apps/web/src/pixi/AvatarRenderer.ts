@@ -39,6 +39,339 @@ const accessoryTextureCache = new Map<string, Texture>();
 const handItemCanvasCache = new Map<string, HTMLCanvasElement>();
 const handItemTextureCache = new Map<string, Texture>();
 
+// ============================================================================
+// UNIVERSAL LPC MODULAR SPRITESHEETS (256x64: [Sul, Oeste, Norte, Leste])
+// ============================================================================
+
+const LPC_SHEET_KEYS = [
+  'body_base',
+  'head_base',
+  'shirt_base',
+  'pants_shoes',
+  'hair_short',
+  'hair_quiff',
+  'hair_side_part',
+  'hair_curly',
+  'hair_afro',
+  'hair_medium',
+  'hair_long',
+  'hair_ponytail',
+  'hair_bun',
+  'hair_twists_straight',
+  'hair_bedhead',
+  'hair_jewfro',
+  'hair_buzzcut',
+  'beard_stubble',
+  'beard_goatee',
+  'beard_medium',
+  'acc_glasses',
+  'acc_beanie',
+  'acc_cap',
+  'acc_headset',
+  'acc_santa_hat',
+  'hand_tablet',
+  'hand_coffee',
+  'hand_notebook',
+  'hand_cable',
+] as const;
+
+type LpcSheetKey = (typeof LPC_SHEET_KEYS)[number];
+
+const lpcSheets = new Map<LpcSheetKey, HTMLImageElement>();
+let lpcSheetsPromise: Promise<void> | null = null;
+const lpcTintedFrameCache = new Map<string, HTMLCanvasElement>();
+const lpcComposedCanvasCache = new Map<string, HTMLCanvasElement>();
+const lpcComposedTextureCache = new Map<string, Texture>();
+
+function loadLpcAvatarSheets(): Promise<void> {
+  if (lpcSheetsPromise) return lpcSheetsPromise;
+  lpcSheetsPromise = Promise.allSettled(
+    LPC_SHEET_KEYS.map(async (key) => {
+      const img = await loadImage(`/sprites/avatars/${key}.png`);
+      lpcSheets.set(key, img);
+    }),
+  ).then(() => undefined);
+  return lpcSheetsPromise;
+}
+
+function hasCoreLpcSheets(): boolean {
+  return (
+    lpcSheets.has('body_base') &&
+    lpcSheets.has('head_base') &&
+    lpcSheets.has('shirt_base')
+  );
+}
+
+/**
+ * Mapeia as 8 direções do CampusOps para os 4 frames do spritesheet LPC 256x64:
+ *   0 = Sul/Frente  (south, south-east)
+ *   1 = Oeste/Esq.  (south-west, west)
+ *   2 = Norte/Costas(north, north-west)
+ *   3 = Leste/Dir.  (north-east, east)
+ */
+function directionToLpcFrameIndex(direction: SpriteDirection): 0 | 1 | 2 | 3 {
+  switch (direction) {
+    case 'south':
+    case 'south-east':
+      return 0;
+    case 'south-west':
+    case 'west':
+      return 1;
+    case 'north':
+    case 'north-west':
+      return 2;
+    case 'north-east':
+    case 'east':
+      return 3;
+  }
+}
+
+const HAIR_STYLE_TO_LPC_KEY: Partial<Record<HairStyle, LpcSheetKey>> = {
+  SHORT: 'hair_short',
+  UNDERCUT: 'hair_quiff',
+  SIDE_PART: 'hair_side_part',
+  CURLY: 'hair_curly',
+  AFRO: 'hair_afro',
+  MEDIUM: 'hair_medium',
+  LONG: 'hair_long',
+  PONYTAIL: 'hair_ponytail',
+  BUN: 'hair_bun',
+  TWISTS_STRAIGHT: 'hair_twists_straight',
+  BEDHEAD: 'hair_bedhead',
+  JEWFRO: 'hair_jewfro',
+  BUZZCUT: 'hair_buzzcut',
+  CAP: 'acc_cap',
+};
+
+const FACIAL_HAIR_TO_LPC_KEY: Partial<Record<FacialHairStyle, LpcSheetKey>> = {
+  STUBBLE: 'beard_stubble',
+  GOATEE: 'beard_goatee',
+  FULL_BEARD: 'beard_medium',
+};
+
+const HAND_ITEM_TO_LPC_KEY: Record<AvatarHandItem, LpcSheetKey> = {
+  TABLET: 'hand_tablet',
+  COFFEE: 'hand_coffee',
+  LAPTOP: 'hand_notebook',
+  CABLE: 'hand_cable',
+};
+
+function getTintedLpcFrame(
+  key: LpcSheetKey,
+  frameIndex: 0 | 1 | 2 | 3,
+  tintHex: string | null,
+): HTMLCanvasElement | null {
+  const sheet = lpcSheets.get(key);
+  if (!sheet) return null;
+
+  const cacheKey = `${key}|${frameIndex}|${tintHex ?? 'raw'}`;
+  const cached = lpcTintedFrameCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = createPixelCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.drawImage(
+    sheet,
+    frameIndex * SPRITE_SIZE,
+    0,
+    SPRITE_SIZE,
+    SPRITE_SIZE,
+    0,
+    0,
+    SPRITE_SIZE,
+    SPRITE_SIZE,
+  );
+
+  if (tintHex) {
+    const [tr, tg, tb] = hexToRgb(tintHex);
+    const imgData = ctx.getImageData(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+    const data = imgData.data;
+    const isVeryDark = tr + tg + tb < 90;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3] ?? 0;
+      if (alpha < 16) continue;
+      const lum = data[i] ?? 0; // camada já foi normalizada em escala neutra clara
+      // Preserva contornos escuros (outline) sem estourar nem apagar contraste
+      if (lum < 28) {
+        data[i] = clampByte(tr * 0.14);
+        data[i + 1] = clampByte(tg * 0.14);
+        data[i + 2] = clampByte(tb * 0.14);
+        continue;
+      }
+      const norm = lum / 235;
+      // Para cabelos muito escuros (Preto Profundo), mantém profundidade sem virar cinza
+      const factor = isVeryDark ? Math.pow(norm, 1.35) * 1.15 : Math.min(1.18, norm * 1.04);
+      data[i] = clampByte(tr * factor);
+      data[i + 1] = clampByte(tg * factor);
+      data[i + 2] = clampByte(tb * factor);
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  lpcTintedFrameCache.set(cacheKey, canvas);
+  return canvas;
+}
+
+/**
+ * Compõe todas as camadas modulares LPC na ordem correta:
+ * corpo -> cabeça/olhos -> calça/tênis -> camisa -> barba -> cabelo -> acessórios -> item na mão.
+ * Cai automaticamente no renderizador procedural caso algum sprite opcional não esteja presente.
+ */
+function getComposedLpcCanvas(
+  rawConfig: AvatarConfig,
+  direction: SpriteDirection,
+): HTMLCanvasElement | null {
+  if (!hasCoreLpcSheets()) return null;
+
+  const config = normalizeAvatarConfig(rawConfig, rawConfig.shirtColor);
+  const frameIndex = directionToLpcFrameIndex(direction);
+  const capColor = config.capColor ?? config.shirtColor;
+  const facialHair = config.facialHair ?? 'NONE';
+  const accessory = config.accessory ?? (config.glasses ? 'GLASSES' : 'NONE');
+  const handItem = config.handItem ?? 'TABLET';
+
+  const cacheKey = [
+    frameIndex,
+    config.skinTone,
+    config.shirtColor,
+    config.hairStyle,
+    config.hairColor,
+    capColor,
+    facialHair,
+    accessory,
+    handItem,
+  ].join('|');
+
+  const cached = lpcComposedCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = createPixelCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const drawHandItemLayer = () => {
+    const handKey = HAND_ITEM_TO_LPC_KEY[handItem];
+    const handFrame = getTintedLpcFrame(handKey, frameIndex, null);
+    if (handFrame) {
+      ctx.drawImage(handFrame, 0, 0);
+    } else if (handItem !== 'TABLET') {
+      ctx.drawImage(getHandItemCanvas(handItem, direction), 0, 0);
+    }
+  };
+
+  // Quando o personagem está de costas (Norte / north-west), o item na mão fica atrás do tronco
+  const isBackPose = frameIndex === 2;
+  if (isBackPose) {
+    drawHandItemLayer();
+  }
+
+  // 1. Corpo & Cabeça teen (tint de pele — head_base já inclui olhos originais limpos)
+  const bodyFrame = getTintedLpcFrame('body_base', frameIndex, config.skinTone);
+  if (bodyFrame) ctx.drawImage(bodyFrame, 0, 0);
+
+  const headFrame = getTintedLpcFrame('head_base', frameIndex, config.skinTone);
+  if (headFrame) ctx.drawImage(headFrame, 0, 0);
+
+  // 2. Calça & Tênis escuros
+  const pantsFrame = getTintedLpcFrame('pants_shoes', frameIndex, null);
+  if (pantsFrame) ctx.drawImage(pantsFrame, 0, 0);
+
+  // 3. Camisa Polo (tint da camisa)
+  const shirtFrame = getTintedLpcFrame('shirt_base', frameIndex, config.shirtColor);
+  if (shirtFrame) ctx.drawImage(shirtFrame, 0, 0);
+
+  // 4. Barba / Bigode (tint da cor do cabelo)
+  if (facialHair !== 'NONE') {
+    const beardKey = FACIAL_HAIR_TO_LPC_KEY[facialHair];
+    const beardFrame = beardKey ? getTintedLpcFrame(beardKey, frameIndex, config.hairColor) : null;
+    if (beardFrame) {
+      ctx.drawImage(beardFrame, 0, 0);
+    } else {
+      ctx.drawImage(getFacialHairCanvas(facialHair, config.hairColor, direction), 0, 0);
+    }
+  }
+
+  // 5. Cabelo / Boné (BALD = cabeça 100% lisa sem camada de cabelo!)
+  if (config.hairStyle !== 'BALD') {
+    const hairKey = HAIR_STYLE_TO_LPC_KEY[config.hairStyle];
+    const tint = config.hairStyle === 'CAP' ? capColor : config.hairColor;
+    const hairFrame = hairKey ? getTintedLpcFrame(hairKey, frameIndex, tint) : null;
+    if (hairFrame) {
+      ctx.drawImage(hairFrame, 0, 0);
+    } else {
+      ctx.drawImage(
+        getHairLayerCanvas(config.hairStyle, config.hairColor, capColor, config.skinTone, direction),
+        0,
+        0,
+      );
+    }
+  }
+
+  // 6. Acessórios (Óculos, Gorro e Headset TI via spritesheets LPC 256x64 com fallback procedural)
+  if (accessory === 'GLASSES') {
+    const glassesFrame = getTintedLpcFrame('acc_glasses', frameIndex, null);
+    if (glassesFrame) ctx.drawImage(glassesFrame, 0, 0);
+    else ctx.drawImage(getAccessoryCanvas('GLASSES', capColor, direction), 0, 0);
+  } else if (accessory === 'BEANIE') {
+    const beanieFrame = getTintedLpcFrame('acc_beanie', frameIndex, capColor);
+    if (beanieFrame) ctx.drawImage(beanieFrame, 0, 0);
+    else ctx.drawImage(getAccessoryCanvas('BEANIE', capColor, direction), 0, 0);
+  } else if (accessory === 'HEADSET') {
+    const headsetFrame = getTintedLpcFrame('acc_headset', frameIndex, null);
+    if (headsetFrame) ctx.drawImage(headsetFrame, 0, 0);
+    else ctx.drawImage(getAccessoryCanvas('HEADSET', capColor, direction), 0, 0);
+  } else if (accessory === 'SANTA_HAT') {
+    // Gorro de Natal preserva cores originais (vermelho + pompom branco, sem tint)
+    const santaFrame = getTintedLpcFrame('acc_santa_hat', frameIndex, null);
+    if (santaFrame) ctx.drawImage(santaFrame, 0, 0);
+  }
+
+  // 7. Item na mão à frente do corpo nas direções frontais/laterais
+  if (!isBackPose) {
+    drawHandItemLayer();
+  }
+
+  lpcComposedCanvasCache.set(cacheKey, canvas);
+  return canvas;
+}
+
+function getComposedLpcTexture(
+  config: AvatarConfig,
+  direction: SpriteDirection,
+): Texture | null {
+  const norm = normalizeAvatarConfig(config, config.shirtColor);
+  const frameIndex = directionToLpcFrameIndex(direction);
+  const capColor = norm.capColor ?? norm.shirtColor;
+  const facialHair = norm.facialHair ?? 'NONE';
+  const accessory = norm.accessory ?? (norm.glasses ? 'GLASSES' : 'NONE');
+  const handItem = norm.handItem ?? 'TABLET';
+
+  const cacheKey = [
+    frameIndex,
+    norm.skinTone,
+    norm.shirtColor,
+    norm.hairStyle,
+    norm.hairColor,
+    capColor,
+    facialHair,
+    accessory,
+    handItem,
+  ].join('|');
+
+  const cached = lpcComposedTextureCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = getComposedLpcCanvas(norm, direction);
+  if (!canvas) return null;
+
+  const texture = canvasToNearestTexture(canvas);
+  lpcComposedTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -55,12 +388,15 @@ export function loadTechnicianSprites(): Promise<BaseSpriteImageMap> {
   }
 
   cachedBaseImagesPromise = (async () => {
-    const entries = await Promise.all(
-      ALL_SPRITE_DIRECTIONS.map(async (direction) => {
-        const img = await loadImage(`/sprites/${direction}.png`);
-        return [direction, img] as const;
-      }),
-    );
+    const [entries] = await Promise.all([
+      Promise.all(
+        ALL_SPRITE_DIRECTIONS.map(async (direction) => {
+          const img = await loadImage(`/sprites/${direction}.png`);
+          return [direction, img] as const;
+        }),
+      ),
+      loadLpcAvatarSheets(),
+    ]);
 
     return Object.fromEntries(entries) as BaseSpriteImageMap;
   })();
@@ -942,6 +1278,7 @@ function getHairLayerCanvas(
 
   switch (hairStyle) {
     case 'SHORT':
+    case 'BUZZCUT':
       if (back) drawPixelMatrix(ctx, HAIR_SHORT_BACK, 21, 2, palette, false);
       else if (front) drawPixelMatrix(ctx, HAIR_SHORT_FRONT, 21, 2, palette, false);
       else drawPixelMatrix(ctx, HAIR_SHORT_DIAG, 21, 2, palette, mirror);
@@ -960,18 +1297,21 @@ function getHairLayerCanvas(
       break;
 
     case 'CURLY':
+    case 'TWISTS_STRAIGHT':
       if (back) drawPixelMatrix(ctx, HAIR_CURLY_BACK, 22, 1, palette, false);
       else if (front) drawPixelMatrix(ctx, HAIR_CURLY_FRONT, 22, 1, palette, false);
       else drawPixelMatrix(ctx, HAIR_CURLY_DIAG, 21, 1, palette, mirror);
       break;
 
     case 'AFRO':
+    case 'JEWFRO':
       if (back) drawPixelMatrix(ctx, HAIR_AFRO_BACK, 20, 0, palette, false);
       else if (front) drawPixelMatrix(ctx, HAIR_AFRO_FRONT, 20, 0, palette, false);
       else drawPixelMatrix(ctx, HAIR_AFRO_DIAG, 20, 0, palette, mirror);
       break;
 
     case 'MEDIUM':
+    case 'BEDHEAD':
       if (back) drawPixelMatrix(ctx, HAIR_MEDIUM_BACK, 21, 2, palette, false);
       else if (front) drawPixelMatrix(ctx, HAIR_MEDIUM_FRONT, 21, 2, palette, false);
       else drawPixelMatrix(ctx, HAIR_MEDIUM_DIAG, 21, 2, palette, mirror);
@@ -1454,7 +1794,7 @@ export async function renderAvatarPreviewToCanvas(
   direction: SpriteDirection = 'south-east',
 ): Promise<void> {
   const config = normalizeAvatarConfig(rawConfig, rawConfig.shirtColor);
-  const baseImages = await loadTechnicianSprites();
+  const [baseImages] = await Promise.all([loadTechnicianSprites(), loadLpcAvatarSheets()]);
   const ctx = targetCanvas.getContext('2d');
   if (!ctx) return;
 
@@ -1463,6 +1803,14 @@ export async function renderAvatarPreviewToCanvas(
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 
+  // Prioridade: Sprites modulares Universal LPC 256x64 com tint dinâmico
+  const lpcComposed = getComposedLpcCanvas(config, direction);
+  if (lpcComposed) {
+    ctx.drawImage(lpcComposed, 0, 0);
+    return;
+  }
+
+  // Fallback: Renderizador procedural legado sobre sprites base PixelLab
   // 1. Base PNG recolorido
   ctx.drawImage(getRecoloredBaseCanvas(baseImages, direction, config), 0, 0);
 
@@ -1691,6 +2039,19 @@ export class AvatarLayerManager {
 
   private applyLayeredTextures(node: AvatarNode, direction: SpriteDirection): void {
     const cfg = normalizeAvatarConfig(node.config, node.config.shirtColor);
+
+    // Prioridade: Sprites modulares Universal LPC 256x64 (textura composta com scaleMode='nearest')
+    const lpcTexture = getComposedLpcTexture(cfg, direction);
+    if (lpcTexture) {
+      node.baseSprite.texture = lpcTexture;
+      node.facialHairSprite.visible = false;
+      node.hairSprite.visible = false;
+      node.accessorySprite.visible = false;
+      node.handItemSprite.visible = false;
+      return;
+    }
+
+    // Fallback procedural caso os sprites LPC não estejam disponíveis
     const capColor = cfg.capColor ?? cfg.shirtColor;
     const facialHair = cfg.facialHair ?? 'NONE';
     const accessory = cfg.accessory ?? (cfg.glasses ? 'GLASSES' : 'NONE');
