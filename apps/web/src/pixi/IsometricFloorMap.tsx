@@ -1242,22 +1242,7 @@ export function IsometricFloorMap({
             const age = item.alertMeta.oldestOpenCreatedAt
               ? getHandoffAgeInfo(item.alertMeta.oldestOpenCreatedAt)
               : null;
-            // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
-  useEffect(() => {
-    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
-    const target = visibleRooms.find((r) => r.id === selectedRoomId);
-    if (!target) return;
-    spawnTileRipple(target, 0.9);
-    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
-    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pulseRoomToken]);
-
-  return (
+            return (
               <div
                 key={`alert-pin-${item.room.id}`}
                 ref={(el) => {
@@ -1387,22 +1372,7 @@ export function IsometricFloorMap({
           const openAlerts = selectedOverlay.alertMeta.openCount;
           const pendingPrep = sr.pendingPrepCount ?? 0;
 
-          // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
-  useEffect(() => {
-    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
-    const target = visibleRooms.find((r) => r.id === selectedRoomId);
-    if (!target) return;
-    spawnTileRipple(target, 0.9);
-    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
-    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pulseRoomToken]);
-
-  return (
+          return (
             <div className="pointer-events-auto absolute inset-x-2.5 bottom-2.5 z-10 flex items-center justify-between gap-2 rounded-[4px] border-2 border-sky-400/80 bg-ink-950/95 px-2.5 py-2 shadow-[0_6px_18px_rgba(4,7,13,0.85)] backdrop-blur-xs md:hidden">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
