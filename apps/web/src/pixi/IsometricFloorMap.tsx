@@ -38,8 +38,17 @@ import {
 
 TextureStyle.defaultOptions.scaleMode = 'nearest';
 
-const RECENT_BUBBLE_WINDOW_MS = 10 * 60 * 1000;
 const CLOSE_ZOOM_THRESHOLD = 1.35;
+const MEDIUM_ZOOM_THRESHOLD = 0.62;
+const HIGH_ZOOM_THRESHOLD = 0.92;
+
+type ZoomLodLevel = 'low' | 'medium' | 'high';
+
+function getZoomLod(scale: number): ZoomLodLevel {
+  if (scale < MEDIUM_ZOOM_THRESHOLD) return 'low';
+  if (scale < HIGH_ZOOM_THRESHOLD) return 'medium';
+  return 'high';
+}
 
 interface IsometricFloorMapProps {
   floor: FloorWithRoomsDTO | null;
@@ -82,6 +91,8 @@ interface RoomOverlayModel {
   detailLine: string;
   borderHex: string;
   isSelected: boolean;
+  isRelevantStatus: boolean;
+  priority: number;
   labelWorldX: number;
   labelWorldY: number;
   alertMeta: RoomAlertMeta;
@@ -150,6 +161,7 @@ export function IsometricFloorMap({
   // Refs DOM para atualização 60fps via translate3d sem re-renderizar React
   const blockLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const roomLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const roomLeaderElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const alertPinElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const avatarLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
@@ -185,9 +197,11 @@ export function IsometricFloorMap({
   });
   const didDragRef = useRef(false);
   const isCloseZoomRef = useRef(false);
+  const zoomLodRef = useRef<ZoomLodLevel>('high');
 
   const [pixiReady, setPixiReady] = useState(false);
   const [isCloseZoom, setIsCloseZoom] = useState(false);
+  const [zoomLod, setZoomLod] = useState<ZoomLodLevel>('high');
   const [spriteError, setSpriteError] = useState<string | null>(null);
 
   selectedRoomIdRef.current = selectedRoomId;
@@ -208,7 +222,6 @@ export function IsometricFloorMap({
 
     const alertMap = buildRoomAlertMap(handoffs);
     const blocksList = computeBuildingBlockLabels(visibleRooms, alertMap);
-    const nowMs = Date.now();
 
     const roomsList: RoomOverlayModel[] = [];
     const avatarsList: AvatarOverlayModel[] = [];
@@ -239,12 +252,30 @@ export function IsometricFloorMap({
                 ? '#3AA0FF'
                 : '#334155';
 
+      const isSelected = !readOnly && room.id === selectedRoomId;
+      const isRelevantStatus =
+        alertMeta.kind === 'OPEN' ||
+        alertMeta.kind === 'IN_PROGRESS' ||
+        visualState === 'PREP_PENDING' ||
+        visualState === 'TECH_ACTIVE';
+
+      // Prioridade AABB: selecionada (0) > aberta (1) > em atuação/preparo (2) > demais (3)
+      const priority = isSelected
+        ? 0
+        : alertMeta.kind === 'OPEN'
+          ? 1
+          : isRelevantStatus
+            ? 2
+            : 3;
+
       roomsList.push({
         room,
         displayCode: getRoomDisplayCode(room.code),
         detailLine: getRoomDetailLine(room),
         borderHex,
-        isSelected: !readOnly && room.id === selectedRoomId,
+        isSelected,
+        isRelevantStatus,
+        priority,
         labelWorldX: south.x,
         labelWorldY: south.y - 4,
         alertMeta,
@@ -260,10 +291,10 @@ export function IsometricFloorMap({
             spreadTargets.get(user.id) ??
             resolveRoomAvatarPosition(room, user.spawnSlotIndex, 0);
           const pres = STATUS_PRESENTATION[user.status];
-          const changedAt = userUpdatedAt[user.id] ?? 0;
-          const isRecent = changedAt > 0 && nowMs - changedAt < RECENT_BUBBLE_WINDOW_MS;
           const trimmedText = user.statusText?.trim() ?? '';
-          const showFull = (user.id === activeUserId || isRecent) && trimmedText.length > 0;
+          // Balão de status apenas para técnico selecionado ou "Em Chamado" (IN_TICKET)
+          const showFull =
+            (user.id === activeUserId || user.status === 'IN_TICKET') && trimmedText.length > 0;
 
           avatarsList.push({
             user,
@@ -285,7 +316,7 @@ export function IsometricFloorMap({
     }
 
     return { blockOverlays: blocksList, roomOverlays: roomsList, avatarOverlays: avatarsList };
-  }, [floor, visibleRooms, handoffs, selectedRoomId, activeUserId, userUpdatedAt, readOnly]);
+  }, [floor, visibleRooms, handoffs, selectedRoomId, activeUserId, readOnly]);
 
   const blockOverlaysRef = useRef(blockOverlays);
   const roomOverlaysRef = useRef(roomOverlays);
@@ -306,30 +337,125 @@ export function IsometricFloorMap({
     const camY = world.position.y;
     const scale = world.scale.x || 1;
 
-    // Atualiza LOD somente quando cruza o limiar de zoom próximo
+    // Atualiza LOD de 3 níveis + detalhe próximo somente ao cruzar limiares
     const nextClose = scale > CLOSE_ZOOM_THRESHOLD;
     if (nextClose !== isCloseZoomRef.current) {
       isCloseZoomRef.current = nextClose;
       setIsCloseZoom(nextClose);
     }
+    const nextLod = getZoomLod(scale);
+    if (nextLod !== zoomLodRef.current) {
+      zoomLodRef.current = nextLod;
+      setZoomLod(nextLod);
+    }
 
-    // 0. Etiquetas discretas de setor/bloco (PRÉDIO A, PRÉDIO E · APOIO TI, PRÉDIO F, etc.)
+    const occupiedBoxes: Array<{
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }> = [];
+
+    // 0. Placas de fachada por prédio (prioridade máxima no AABB)
     for (const block of blockOverlaysRef.current) {
       const el = blockLabelElsRef.current.get(block.block);
       if (el) {
         const bx = Math.round(camX + block.labelWorldX * scale);
         const by = Math.round(camY + block.labelWorldY * scale);
         el.style.transform = `translate3d(${bx}px, ${by}px, 0) translate(-50%, -100%)`;
+        const halfW = Math.max(48, block.facadeLabel.length * 4.5 + 16);
+        occupiedBoxes.push({
+          left: bx - halfW,
+          right: bx + halfW,
+          top: by - 26,
+          bottom: by,
+        });
       }
     }
 
-    // 1. Etiquetas de sala + pins de alerta
-    for (const item of roomOverlaysRef.current) {
+    // 1. Etiquetas de sala com LOD (baixo/médio/alto) + colisão AABB por prioridade + leader line
+    const prioritizedRooms = [...roomOverlaysRef.current].sort(
+      (a, b) => a.priority - b.priority || a.labelWorldY - b.labelWorldY,
+    );
+
+    const candidateOffsets: ReadonlyArray<[number, number]> = [
+      [0, 0],
+      [0, -22],
+      [0, 22],
+      [-34, -14],
+      [34, -14],
+    ];
+
+    for (const item of prioritizedRooms) {
       const labelEl = roomLabelElsRef.current.get(item.room.id);
+      const leaderEl = roomLeaderElsRef.current.get(item.room.id);
+
+      const visibleAtLod =
+        item.isSelected ||
+        (nextLod === 'high') ||
+        (nextLod === 'medium' && item.isRelevantStatus);
+
       if (labelEl) {
-        const sx = Math.round(camX + item.labelWorldX * scale);
-        const sy = Math.round(camY + item.labelWorldY * scale);
-        labelEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -50%)`;
+        if (!visibleAtLod) {
+          labelEl.style.opacity = '0';
+          if (leaderEl) leaderEl.style.opacity = '0';
+        } else {
+          const sx = Math.round(camX + item.labelWorldX * scale);
+          const sy = Math.round(camY + item.labelWorldY * scale);
+          const halfW = Math.max(24, item.displayCode.length * 3.8 + 10);
+          const halfH = isCloseZoomRef.current ? 15 : 10;
+
+          let placedX = sx;
+          let placedY = sy;
+          let didPlace = false;
+
+          for (const [ox, oy] of candidateOffsets) {
+            const cx = sx + ox;
+            const cy = sy + oy;
+            const left = cx - halfW;
+            const right = cx + halfW;
+            const top = cy - halfH;
+            const bottom = cy + halfH;
+
+            const collides = occupiedBoxes.some(
+              (b) => left < b.right + 4 && right > b.left - 4 && top < b.bottom + 3 && bottom > b.top - 3,
+            );
+            if (!collides) {
+              placedX = cx;
+              placedY = cy;
+              didPlace = true;
+              break;
+            }
+          }
+
+          if (!didPlace && item.priority >= 3) {
+            labelEl.style.opacity = '0';
+            if (leaderEl) leaderEl.style.opacity = '0';
+          } else {
+            labelEl.style.opacity = '1';
+            labelEl.style.transform = `translate3d(${placedX}px, ${placedY}px, 0) translate(-50%, -50%)`;
+            occupiedBoxes.push({
+              left: placedX - halfW,
+              right: placedX + halfW,
+              top: placedY - halfH,
+              bottom: placedY + halfH,
+            });
+
+            if (leaderEl) {
+              const dx = placedX - sx;
+              const dy = placedY - sy;
+              const dist = Math.hypot(dx, dy);
+              if (dist > 6) {
+                const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                leaderEl.style.opacity = '0.85';
+                leaderEl.style.width = `${Math.round(dist)}px`;
+                leaderEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) rotate(${angleDeg.toFixed(1)}deg)`;
+              } else {
+                leaderEl.style.opacity = '0';
+              }
+            }
+          }
+        }
       }
 
       if (item.alertMeta.kind === 'OPEN') {
@@ -342,13 +468,12 @@ export function IsometricFloorMap({
       }
     }
 
-    // 2. Balões e nameplates dos técnicos com declutter em pixels reais de tela
+    // 2. Balões e pontos de status dos técnicos acima do avatar, respeitando AABB dos rótulos de sala
     const liveAnchors = avatarManagerRef.current?.getLiveAnchors();
     const projectedAvatars = avatarOverlaysRef.current.map((av) => {
       const live = liveAnchors?.get(av.user.id);
       const wx = live ? live.worldX : av.fallbackWorldX;
       const wy = live ? live.worldY : av.fallbackWorldY;
-      // Posiciona acima da cabeça do sprite (altura visual ~64px * 1.1 * scale)
       const headClearancePx = Math.max(42, Math.round(64 * scale));
       return {
         av,
@@ -357,23 +482,17 @@ export function IsometricFloorMap({
       };
     });
 
-    // Ordena de baixo para cima: técnico mais à frente fica próximo à cabeça; o de trás sobe se colidir
     projectedAvatars.sort((a, b) => b.sy - a.sy || a.sx - b.sx);
-
-    const occupiedBoxes: Array<{
-      left: number;
-      right: number;
-      top: number;
-      bottom: number;
-    }> = [];
 
     for (const item of projectedAvatars) {
       const el = avatarLabelElsRef.current.get(item.av.user.id);
       if (!el) continue;
 
       const hasBubble = Boolean(item.av.bubbleText);
-      const halfW = hasBubble ? 104 : 46;
-      const boxH = hasBubble ? 52 : 24;
+      const isNamed =
+        item.av.user.id === activeUserIdRef.current || item.av.user.status === 'IN_TICKET';
+      const halfW = hasBubble ? 102 : isNamed ? 42 : 10;
+      const boxH = hasBubble ? 52 : isNamed ? 24 : 16;
       let lift = 0;
 
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -386,7 +505,7 @@ export function IsometricFloorMap({
           (b) => left < b.right + 6 && right > b.left - 6 && top < b.bottom + 6 && bottom > b.top - 6,
         );
         if (!collides) break;
-        lift += 30;
+        lift += 26;
       }
 
       const finalBottom = item.sy - lift;
@@ -983,7 +1102,7 @@ export function IsometricFloorMap({
     if (pixiReady) {
       syncOverlayPositions();
     }
-  }, [pixiReady, blockOverlays, roomOverlays, avatarOverlays, isCloseZoom, syncOverlayPositions]);
+  }, [pixiReady, blockOverlays, roomOverlays, avatarOverlays, isCloseZoom, zoomLod, syncOverlayPositions]);
 
   const floorId = floor?.id ?? null;
   useEffect(() => {
@@ -1053,31 +1172,40 @@ export function IsometricFloorMap({
           </div>
         ))}
 
-        {/* 1. Etiquetas das salas (menores, fundo neutro; selecionada recebe contorno luminoso) */}
+        {/* 1. Etiquetas das salas com leader lines curtas quando deslocadas por colisão AABB */}
         {roomOverlays.map((item) => (
-          <div
-            key={`room-label-${item.room.id}`}
-            ref={(el) => {
-              if (el) roomLabelElsRef.current.set(item.room.id, el);
-              else roomLabelElsRef.current.delete(item.room.id);
-            }}
-            className="absolute top-0 left-0 will-change-transform"
-          >
+          <div key={`room-wrap-${item.room.id}`}>
             <div
-              className={`rounded-[3px] px-1.5 py-0.5 text-center ${
-                item.isSelected
-                  ? 'border-2 border-sky-400 bg-ink-800 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
-                  : 'border border-line/80 bg-ink-950/90 shadow-[2px_2px_0px_#04070D]'
-              }`}
+              ref={(el) => {
+                if (el) roomLeaderElsRef.current.set(item.room.id, el);
+                else roomLeaderElsRef.current.delete(item.room.id);
+              }}
+              className="absolute top-0 left-0 h-[1.5px] origin-left bg-slate-400/75 will-change-transform"
+              style={{ opacity: 0 }}
+            />
+            <div
+              ref={(el) => {
+                if (el) roomLabelElsRef.current.set(item.room.id, el);
+                else roomLabelElsRef.current.delete(item.room.id);
+              }}
+              className="absolute top-0 left-0 transition-opacity duration-150 will-change-transform"
             >
-              <div className="font-mono-num whitespace-nowrap text-[11px] font-bold leading-tight text-slate-100">
-                {item.displayCode}
-              </div>
-              {isCloseZoom && (
-                <div className="mt-0.5 whitespace-nowrap text-[9px] font-semibold leading-tight text-slate-300">
-                  {item.detailLine}
+              <div
+                className={`rounded-[3px] px-1.5 py-0.5 text-center ${
+                  item.isSelected
+                    ? 'border-2 border-sky-400 bg-ink-800 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                    : 'border border-line/80 bg-ink-950/90 shadow-[2px_2px_0px_#04070D]'
+                }`}
+              >
+                <div className="font-mono-num whitespace-nowrap text-[11px] font-bold leading-tight text-slate-100">
+                  {item.displayCode}
                 </div>
-              )}
+                {isCloseZoom && (
+                  <div className="mt-0.5 whitespace-nowrap text-[9px] font-semibold leading-tight text-slate-300">
+                    {item.detailLine}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         ))}
