@@ -343,6 +343,7 @@ export function computeRoomsIsoBounds(
   fallbackCols = 16,
   fallbackRows = 12,
   narrowViewport = false,
+  includeFacadeLabels = false,
 ): {
   minX: number;
   maxX: number;
@@ -375,12 +376,25 @@ export function computeRoomsIsoBounds(
   const topMargin = narrowViewport ? 98 : 90;
   const bottomMargin = narrowViewport ? 68 : 42;
 
-  return {
-    minX: Math.min(...xs) - horizontalMargin,
-    maxX: Math.max(...xs) + horizontalMargin,
-    minY: Math.min(...ys) - topMargin,
-    maxY: Math.max(...ys) + bottomMargin,
-  };
+  let minX = Math.min(...xs) - horizontalMargin;
+  let maxX = Math.max(...xs) + horizontalMargin;
+  let minY = Math.min(...ys) - topMargin;
+  let maxY = Math.max(...ys) + bottomMargin;
+
+  // No modo Kiosk, inclui a largura total das placas de fachada (ex.: PRÉDIO P, PRÉDIO E)
+  // para que nenhuma placa ou sala seja cortada nas bordas da TV
+  if (includeFacadeLabels && rooms.length > 0) {
+    const blocks = computeBuildingBlockLabels(rooms);
+    for (const block of blocks) {
+      const halfFacadeW = Math.max(82, block.facadeLabel.length * 7.2 + 28);
+      minX = Math.min(minX, block.labelWorldX - halfFacadeW);
+      maxX = Math.max(maxX, block.labelWorldX + halfFacadeW);
+      minY = Math.min(minY, block.labelWorldY - 32);
+      maxY = Math.max(maxY, block.labelWorldY + 18);
+    }
+  }
+
+  return { minX, maxX, minY, maxY };
 }
 
 export function computeFloorIsoBounds(

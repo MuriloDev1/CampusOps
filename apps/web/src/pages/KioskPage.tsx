@@ -1,34 +1,109 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  Clock,
   MapPin,
+  Moon,
   Radio,
   SkipForward,
+  UserCheck,
   Users,
   Volume2,
   VolumeX,
   WifiOff,
 } from 'lucide-react';
+import type { RoomDTO, ScheduleEventDTO, UserDTO } from '@campusops/shared';
 import { MiniAvatar } from '../components/MiniAvatar.js';
 import type { useCampusOpsState } from '../hooks/useCampusOpsState.js';
+import { fetchSchedulesByDay } from '../lib/api.js';
+import { getScheduleCategory } from '../lib/scheduleMeta.js';
 import {
   STATUS_PRESENTATION,
   formatCompactRoomLabel,
   formatTimeAgoCompact,
-  getHandoffAgeInfo,
 } from '../lib/statusTokens.js';
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
+import { getBuildingFilterGroup } from '../pixi/iso.js';
 
 const KIOSK_BG = '#080C14';
+const KIOSK_NIGHT_BG = '#05080F';
 const DEFAULT_ROTATE_DURATION_MS = 15_000;
 const MANUAL_HOLD_DURATION_MS = 30_000;
 const UPCOMING_WINDOW_MS = 2 * 60 * 60 * 1000;
+const STALE_TECH_MS = 15 * 60_000;
 
 interface KioskPageProps {
   ops: ReturnType<typeof useCampusOpsState>;
   /** Intervalo configurável de rotação entre andares em ms (padrão: 15000ms) */
   rotationIntervalMs?: number;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  countdown: number;
+}
+
+class KioskErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  private timer: number | null = null;
+
+  public override state: ErrorBoundaryState = {
+    hasError: false,
+    countdown: 8,
+  };
+
+  public static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true, countdown: 8 };
+  }
+
+  public override componentDidCatch(_error: Error, _info: ErrorInfo): void {
+    this.startRecoveryTimer();
+  }
+
+  public override componentWillUnmount(): void {
+    if (this.timer !== null) {
+      window.clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private startRecoveryTimer(): void {
+    if (this.timer !== null) window.clearInterval(this.timer);
+    this.timer = window.setInterval(() => {
+      this.setState((prev) => {
+        if (prev.countdown <= 1) {
+          if (this.timer !== null) {
+            window.clearInterval(this.timer);
+            this.timer = null;
+          }
+          return { hasError: false, countdown: 8 };
+        }
+        return { hasError: true, countdown: prev.countdown - 1 };
+      });
+    }, 1000);
+  }
+
+  public override render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          className="flex h-screen w-screen flex-col items-center justify-center p-8 text-center text-slate-100"
+          style={{ backgroundColor: KIOSK_BG }}
+        >
+          <AlertTriangle className="mb-4 h-14 w-14 text-warn" />
+          <h1 className="font-display text-3xl font-bold text-white">
+            Recuperando Painel Kiosk…
+          </h1>
+          <p className="mt-2 text-lg text-slate-300">
+            Reiniciando visualização automaticamente em{' '}
+            <span className="font-mono-num font-bold text-accent">{this.state.countdown}s</span>
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function resolveRotationIntervalMs(propMs?: number): number {
@@ -56,6 +131,31 @@ function formatTimeHHMM(isoOrMs: string | number): string {
   });
 }
 
+function getKioskAlertAge(createdAtIso: string, nowMs: number): {
+  label: string;
+  tier: 'neutral' | 'warn' | 'alert';
+} {
+  const diffMs = Math.max(0, nowMs - new Date(createdAtIso).getTime());
+  const totalMin = Math.floor(diffMs / 60_000);
+  const hours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+
+  const label =
+    totalMin < 1
+      ? '<1m'
+      : hours < 1
+        ? `${totalMin}m`
+        : hours < 24
+          ? remMin > 0
+            ? `${hours}h${String(remMin).padStart(2, '0')}`
+            : `${hours}h`
+          : `${hours}h`;
+
+  if (hours >= 4) return { label, tier: 'alert' };
+  if (hours >= 1) return { label, tier: 'warn' };
+  return { label, tier: 'neutral' };
+}
+
 function playSoftAlertTone(): void {
   try {
     const AudioCtx =
@@ -79,7 +179,7 @@ function playSoftAlertTone(): void {
   }
 }
 
-export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
+function KioskPageContent({ ops, rotationIntervalMs }: KioskPageProps) {
   const effectiveRotateMs = useMemo(
     () => resolveRotationIntervalMs(rotationIntervalMs),
     [rotationIntervalMs],
@@ -88,8 +188,8 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
   const [rotationProgress, setRotationProgress] = useState(0);
   const [manualHoldActive, setManualHoldActive] = useState(false);
   const [manualResetToken, setManualResetToken] = useState(0);
-  // Som opcional de novo alerta — desligado por padrão
   const [soundEnabled, setSoundEnabled] = useState(false);
+  const [tomorrowSchedules, setTomorrowSchedules] = useState<ScheduleEventDTO[]>([]);
   const lastPlayedHighlightRef = useRef<string | null>(null);
   const manualOverrideRef = useRef(false);
 
@@ -98,6 +198,29 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const currentHour = now.getHours();
+  const isNightMode = currentHour >= 23 || currentHour < 6;
+
+  // No modo noturno (23:00–05:59), busca os primeiros eventos/preparos da manhã seguinte
+  useEffect(() => {
+    if (!isNightMode) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const data = await fetchSchedulesByDay('tomorrow');
+        if (!cancelled) setTomorrowSchedules(data);
+      } catch {
+        // mantém lista anterior
+      }
+    };
+    void load();
+    const interval = window.setInterval(() => void load(), 5 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [isNightMode, ops.lastSyncedAt]);
 
   // Toca alerta sonoro suave apenas quando som estiver explicitamente ativado e chegar novo card
   useEffect(() => {
@@ -114,53 +237,124 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
 
   const floors = ops.state?.floors ?? [];
   const handoffs = ops.state?.handoffs ?? [];
+  const schedules = ops.state?.schedules ?? [];
+  const users = ops.state?.users ?? [];
+  const nowMs = now.getTime();
 
-  // Resumo por andar (alertas OPEN, preparos TI pendentes e técnicos)
+  // Mapas auxiliares de salas e andares para exibir Prédio + Andar em alertas e equipe
+  const { roomMetaById, floorNameById, floorNumberById } = useMemo(() => {
+    const rMap = new Map<
+      string,
+      { room: RoomDTO; floorNumber: number; floorName: string; buildingLabel: string }
+    >();
+    const fNameMap = new Map<string, string>();
+    const fNumMap = new Map<string, number>();
+
+    for (const floor of floors) {
+      fNameMap.set(floor.id, floor.name);
+      fNumMap.set(floor.id, floor.number);
+      for (const room of floor.rooms) {
+        rMap.set(room.id, {
+          room,
+          floorNumber: floor.number,
+          floorName: floor.name,
+          buildingLabel: getBuildingFilterGroup(room.block).shortLabel,
+        });
+      }
+    }
+    return { roomMetaById: rMap, floorNameById: fNameMap, floorNumberById: fNumMap };
+  }, [floors]);
+
+  // Próximos preparos das próximas 2 horas
+  const upcomingSchedules = useMemo(() => {
+    const horizonMs = nowMs + UPCOMING_WINDOW_MS;
+    return schedules
+      .filter((ev) => {
+        const startMs = new Date(ev.startsAt).getTime();
+        const endMs = new Date(ev.endsAt).getTime();
+        return endMs >= nowMs && startMs <= horizonMs;
+      })
+      .sort((a, b) => {
+        const aPriority = a.requiresTiPrep && a.prepStatus === 'PENDING' ? 0 : 1;
+        const bPriority = b.requiresTiPrep && b.prepStatus === 'PENDING' ? 0 : 1;
+        if (aPriority !== bPriority) return aPriority - bPriority;
+        return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+      });
+  }, [schedules, nowMs]);
+
+  // Resumo por andar para rotação inteligente:
+  // (1) Alerta aberto > (2) Técnico em Chamado > (3) Preparo TI nas próximas 2h > Fixo no 1º Andar (APOIO)
   const floorSummaries = useMemo(() => {
+    const upcomingTiFloorNumbers = new Set<number>();
+    for (const ev of upcomingSchedules) {
+      if (getScheduleCategory(ev) === 'TI_PREP' && ev.prepStatus !== 'DONE' && ev.room) {
+        const fNum = ev.room.floorNumber ?? floorNumberById.get(ev.room.floorId);
+        if (fNum !== undefined) upcomingTiFloorNumbers.add(fNum);
+      }
+    }
+
     return floors.map((floor) => {
       const roomIds = new Set(floor.rooms.map((r) => r.id));
       const openAlerts = handoffs.filter(
         (h) => h.status === 'OPEN' && roomIds.has(h.roomId),
       ).length;
-      const pendingPreps = floor.rooms.reduce((sum, r) => sum + (r.pendingPrepCount ?? 0), 0);
+      const inTicketTechs = floor.rooms.reduce(
+        (sum, r) => sum + (r.users ?? []).filter((u) => u.status === 'IN_TICKET').length,
+        0,
+      );
+      const hasUpcomingTi2h = upcomingTiFloorNumbers.has(floor.number);
       const techCount = floor.rooms.reduce((sum, r) => sum + (r.users?.length ?? 0), 0);
       return {
         floor,
         openAlerts,
-        pendingPreps,
-        pendingTotal: openAlerts + pendingPreps,
+        inTicketTechs,
+        hasUpcomingTi2h,
         techCount,
       };
     });
-  }, [floors, handoffs]);
+  }, [floors, handoffs, upcomingSchedules, floorNumberById]);
 
-  // Autofoco de andar: com pendências (alertas OPEN ou preparos TI) > com técnicos > rodízio geral
   const targetFloorPool = useMemo(() => {
-    const withPending = floorSummaries.filter((f) => f.pendingTotal > 0).map((f) => f.floor.number);
-    if (withPending.length > 0) {
-      return { mode: 'ALERT' as const, numbers: withPending };
+    const withAlerts = floorSummaries.filter((f) => f.openAlerts > 0).map((f) => f.floor.number);
+    if (withAlerts.length > 0) {
+      return { mode: 'ALERT' as const, numbers: withAlerts };
     }
-    const withTechs = floorSummaries.filter((f) => f.techCount > 0).map((f) => f.floor.number);
-    if (withTechs.length > 0) {
-      return { mode: 'TECH' as const, numbers: withTechs };
+    const withInTicket = floorSummaries
+      .filter((f) => f.inTicketTechs > 0)
+      .map((f) => f.floor.number);
+    if (withInTicket.length > 0) {
+      return { mode: 'IN_TICKET' as const, numbers: withInTicket };
     }
+    const withUpcomingTi = floorSummaries
+      .filter((f) => f.hasUpcomingTi2h)
+      .map((f) => f.floor.number);
+    if (withUpcomingTi.length > 0) {
+      return { mode: 'PREP_2H' as const, numbers: withUpcomingTi };
+    }
+    // Sem pendências em nenhum andar: fixa no 1º Andar (Base APOIO) sem rodar desnecessariamente
+    const baseFloor = floorSummaries.find((f) => f.floor.number === 1)?.floor.number ?? 1;
     return {
-      mode: 'ALL' as const,
-      numbers: floorSummaries.map((f) => f.floor.number),
+      mode: 'IDLE_BASE' as const,
+      numbers: [baseFloor],
     };
   }, [floorSummaries]);
 
-  const poolKey = `${targetFloorPool.mode}:${targetFloorPool.numbers.join(',')}`;
+  const poolKey = `${targetFloorPool.mode}:${targetFloorPool.numbers.join(',')}:${isNightMode ? 'N' : 'D'}`;
 
-  // Mantém o andar ativo dentro do pool de autofoco e gerencia a barra de progresso de rodízio
-  // (com pausa manual de 30s quando o técnico clica manualmente em um andar ou em "Avançar")
+  // Mantém o andar ativo dentro do pool e gerencia rodízio (pausado no Modo Noturno ou por 30s após clique manual)
   useEffect(() => {
     const nums = targetFloorPool.numbers;
     if (nums.length === 0) return;
 
     const isManualHold = manualOverrideRef.current;
-    if (!isManualHold && !nums.includes(ops.activeFloorNumber)) {
+    if (!isManualHold && !isNightMode && !nums.includes(ops.activeFloorNumber)) {
       ops.setActiveFloorNumber(nums[0] ?? 1);
+    }
+
+    // Modo Noturno pausa o rodízio automático (mantendo clique manual liberado)
+    if (isNightMode && !isManualHold) {
+      setRotationProgress(0);
+      return;
     }
 
     const cycleDurationMs = isManualHold ? MANUAL_HOLD_DURATION_MS : effectiveRotateMs;
@@ -181,11 +375,13 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
           manualOverrideRef.current = false;
           setManualHoldActive(false);
         }
-        ops.setActiveFloorNumber((current) => {
-          const idx = nums.indexOf(current);
-          const nextIdx = idx === -1 ? 0 : (idx + 1) % nums.length;
-          return nums[nextIdx] ?? nums[0] ?? 1;
-        });
+        if (!isNightMode) {
+          ops.setActiveFloorNumber((current) => {
+            const idx = nums.indexOf(current);
+            const nextIdx = idx === -1 ? 0 : (idx + 1) % nums.length;
+            return nums[nextIdx] ?? nums[0] ?? 1;
+          });
+        }
       } else {
         setRotationProgress(Math.min(100, (elapsed / cycleDurationMs) * 100));
       }
@@ -211,7 +407,7 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
     handleSelectFloorManual(nextFloor);
   };
 
-  // Alertas ordenados: OPEN primeiro (mais antigo no topo -> destaca 68h PARADO!), depois IN_PROGRESS
+  // Alertas ordenados: OPEN primeiro (mais antigo no topo), depois IN_PROGRESS — até 4 visíveis + "+N restantes"
   const sortedAlerts = useMemo(() => {
     return [...handoffs].sort((a, b) => {
       const statusWeight = (s: string) => (s === 'OPEN' ? 0 : 1);
@@ -221,36 +417,50 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
     });
   }, [handoffs]);
 
-  const visibleAlerts = sortedAlerts.slice(0, 3);
+  const visibleAlerts = sortedAlerts.slice(0, 4);
   const overflowAlertsCount = Math.max(0, sortedAlerts.length - visibleAlerts.length);
 
-  // Próximos preparos das próximas 2 horas
-  const upcomingSchedules = useMemo(() => {
-    const schedules = ops.state?.schedules ?? [];
-    const nowMs = now.getTime();
-    const horizonMs = nowMs + UPCOMING_WINDOW_MS;
+  // Técnicos livres ("Livre - apoio") para sugestão de proximidade nos alertas abertos
+  const availableTechnicians = useMemo(
+    () => users.filter((u) => u.status === 'AVAILABLE'),
+    [users],
+  );
 
-    return schedules
-      .filter((ev) => {
-        const startMs = new Date(ev.startsAt).getTime();
-        const endMs = new Date(ev.endsAt).getTime();
-        return endMs >= nowMs && startMs <= horizonMs;
-      })
-      .sort((a, b) => {
-        const aPriority = a.requiresTiPrep && a.prepStatus === 'PENDING' ? 0 : 1;
-        const bPriority = b.requiresTiPrep && b.prepStatus === 'PENDING' ? 0 : 1;
-        if (aPriority !== bPriority) return aPriority - bPriority;
-        return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
-      });
-  }, [ops.state?.schedules, now]);
+  const findClosestAvailableTech = (targetFloorNum: number | undefined): {
+    tech: UserDTO;
+    roomCode: string;
+    floorShort: string;
+  } | null => {
+    if (availableTechnicians.length === 0) return null;
+    let best = availableTechnicians[0]!;
+    let bestDist = Infinity;
 
-  const floorNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const floor of floors) {
-      map.set(floor.id, floor.name);
+    for (const tech of availableTechnicians) {
+      const techFloorNum = tech.currentRoom
+        ? floorNumberById.get(tech.currentRoom.floorId)
+        : undefined;
+      const dist =
+        targetFloorNum !== undefined && techFloorNum !== undefined
+          ? Math.abs(targetFloorNum - techFloorNum)
+          : 99;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = tech;
+      }
     }
-    return map;
-  }, [floors]);
+
+    const roomCode = formatCompactRoomLabel(best.currentRoom);
+    const techFloorNum = best.currentRoom ? floorNumberById.get(best.currentRoom.floorId) : undefined;
+    const floorShort =
+      techFloorNum === undefined ? '' : techFloorNum === 0 ? 'Térreo' : `${techFloorNum}º`;
+    return { tech: best, roomCode, floorShort };
+  };
+
+  const nightPreviewEvents = useMemo(() => {
+    return [...tomorrowSchedules]
+      .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
+      .slice(0, 2);
+  }, [tomorrowSchedules]);
 
   if (ops.loading && !ops.state) {
     return (
@@ -266,16 +476,17 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
     );
   }
 
-  const state = ops.state;
   const isConnected = ops.connectionStatus === 'connected';
-  const nowMs = now.getTime();
+  const effectiveBg = isNightMode ? KIOSK_NIGHT_BG : KIOSK_BG;
 
   return (
     <div
-      className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-slate-100 select-none"
-      style={{ backgroundColor: KIOSK_BG }}
+      className={`flex h-screen w-screen flex-col overflow-hidden text-slate-100 select-none ${
+        isNightMode ? 'brightness-90' : ''
+      }`}
+      style={{ backgroundColor: effectiveBg }}
     >
-      {/* ZONA 1 — Barra superior fina (Logo | Resumo + Rodízio dos 3 andares | Conexão + Relógio sem corte) */}
+      {/* ZONA 1 — Barra superior fina */}
       <header className="flex shrink-0 items-center justify-between gap-4 border-b-2 border-line bg-ink-900 px-5 py-2.5">
         {/* Logo */}
         <div className="flex min-w-0 shrink-0 items-center gap-3">
@@ -290,15 +501,20 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
               <span className="rounded-[2px] border border-line bg-ink-950 px-2 py-0.5 text-[11px] font-bold text-accent">
                 KIOSK
               </span>
+              {isNightMode && (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border border-indigo-400/50 bg-indigo-950/70 px-2 py-0.5 text-[11px] font-bold text-indigo-200">
+                  <Moon className="h-3 w-3" />
+                  Noturno
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Abas/indicadores clicáveis de andar + botão discreto "Avançar" (pausa 30s no clique manual) */}
+        {/* Abas clicáveis de andar + botão "Avançar" (pausa 30s no clique manual) */}
         <div className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden">
           {floorSummaries.map(({ floor, openAlerts, techCount }) => {
             const isActive = floor.number === ops.activeFloorNumber;
-            const inPool = targetFloorPool.numbers.includes(floor.number);
 
             return (
               <button
@@ -335,7 +551,7 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
                   )}
                 </div>
 
-                {/* Barra de progresso do rodízio (somente no andar ativo) */}
+                {/* Barra de progresso do rodízio */}
                 <div className="mt-1 h-1 w-full bg-ink-950">
                   <div
                     className={`h-full transition-[width] duration-200 ${
@@ -343,10 +559,8 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
                     }`}
                     style={{
                       width: isActive
-                        ? `${manualHoldActive || targetFloorPool.numbers.length > 1 ? rotationProgress : 100}%`
-                        : inPool
-                          ? '0%'
-                          : '0%',
+                        ? `${manualHoldActive || (!isNightMode && targetFloorPool.numbers.length > 1) ? rotationProgress : 100}%`
+                        : '0%',
                     }}
                   />
                 </div>
@@ -367,7 +581,7 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
           )}
         </div>
 
-        {/* Estado de conexão + Som opcional + Relógio grande protegido contra corte */}
+        {/* Estado de conexão com heartbeat + Som opcional + Relógio */}
         <div className="flex min-w-0 shrink-0 items-center gap-3">
           <button
             type="button"
@@ -388,7 +602,10 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
 
           {isConnected ? (
             <div className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[3px] border-2 border-ok bg-ink-950 px-3 py-1.5 text-xs font-bold text-ok">
-              <span className="h-2.5 w-2.5 rounded-full bg-ok" />
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ok opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-ok" />
+              </span>
               AO VIVO
             </div>
           ) : (
@@ -398,7 +615,6 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
             </div>
           )}
 
-          {/* Relógio e data com min-w-0, shrink-0 e clamp() para nunca cortar em 1920x1080 ou telas menores */}
           <div className="min-w-0 shrink-0 border-l-2 border-line pl-3 text-right">
             <div
               className="font-mono-num whitespace-nowrap font-bold leading-none text-white"
@@ -423,9 +639,9 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
         </div>
       </header>
 
-      {/* ZONA 2 — Corpo principal: Mapa ~60% (col-span-7) + Coluna de Alertas à direita (col-span-5) */}
+      {/* ZONA 2 — Corpo principal: Mapa (~58%) + Coluna de Alertas Rica (~42%) */}
       <main className="grid min-h-0 flex-1 grid-cols-12 gap-4 p-4">
-        {/* Mapa Isométrico (~60% da largura) */}
+        {/* Mapa Isométrico */}
         <section className="relative col-span-7 flex min-h-0 flex-col">
           <div className="relative min-h-0 flex-1">
             <IsometricFloorMap
@@ -435,40 +651,44 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
               activeUserId={null}
               userUpdatedAt={ops.userUpdatedAt}
               readOnly={true}
-              backgroundHex={KIOSK_BG}
+              backgroundHex={effectiveBg}
             />
             {ops.activeFloor && (
-              <div className="pointer-events-none absolute top-3 left-3 rounded-[3px] border-2 border-line bg-ink-900 px-3.5 py-2">
+              <div className="pointer-events-none absolute top-3 left-3 rounded-[3px] border-2 border-line bg-ink-900/95 px-3.5 py-2">
                 <p className="font-display text-lg font-bold text-white">
                   {ops.activeFloor.name}
                 </p>
                 <p className="text-xs font-medium text-slate-300">
                   {manualHoldActive
-                    ? 'Visualização manual · retomando rodízio em 30s'
-                    : targetFloorPool.mode === 'ALERT'
-                      ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): andares com pendências`
-                      : targetFloorPool.mode === 'TECH'
-                        ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): equipe em campo`
-                        : `Rodízio automático (${Math.round(effectiveRotateMs / 1000)}s)`}
+                    ? 'Visualização manual · retomando em 30s'
+                    : isNightMode
+                      ? 'Modo Noturno · rodízio pausado'
+                      : targetFloorPool.mode === 'ALERT'
+                        ? `Prioridade (${Math.round(effectiveRotateMs / 1000)}s): alertas abertos`
+                        : targetFloorPool.mode === 'IN_TICKET'
+                          ? `Prioridade (${Math.round(effectiveRotateMs / 1000)}s): técnico em chamado`
+                          : targetFloorPool.mode === 'PREP_2H'
+                            ? `Prioridade (${Math.round(effectiveRotateMs / 1000)}s): preparo TI em 2h`
+                            : 'Sem pendências · fixo na Base APOIO'}
                 </p>
               </div>
             )}
           </div>
         </section>
 
-        {/* Coluna de Alertas à direita (~40% da largura) */}
+        {/* Coluna Direita: Lista Rica de Alertas (até 4) + Próximas 2h / A seguir (Amanhã) */}
         <section className="col-span-5 flex min-h-0 flex-col gap-3">
-          {/* Bloco de Alertas / Passagem de Turno (máx. 3 cards + "+N") */}
+          {/* Bloco de Alertas / Passagem de Turno */}
           <div className="panel-surface flex min-h-0 flex-1 flex-col p-4">
             <div className="mb-3 flex shrink-0 items-center justify-between gap-2 border-b-2 border-line pb-2.5">
               <h2 className="font-display text-xl font-bold text-white">
-                Alertas de turno
+                Alertas operacionais
               </h2>
 
               <div className="flex items-center gap-2">
                 {overflowAlertsCount > 0 && (
-                  <span className="font-mono-num rounded-[3px] border-2 border-warn bg-ink-950 px-2.5 py-0.5 text-base font-bold text-warn">
-                    +{overflowAlertsCount}
+                  <span className="font-mono-num rounded-[3px] border-2 border-warn bg-ink-950 px-2.5 py-0.5 text-sm font-bold text-warn">
+                    +{overflowAlertsCount} restantes
                   </span>
                 )}
                 <span
@@ -485,49 +705,48 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
 
             {visibleAlerts.length === 0 ? (
               <div className="panel-inset flex flex-1 flex-col items-center justify-center p-6 text-center">
-                <CheckCircle2 className="mb-2 h-10 w-10 text-ok" />
+                <CheckCircle2 className="mb-2 h-12 w-12 text-ok" />
                 <p className="font-display text-2xl font-bold text-white">
                   Sem alertas abertos
                 </p>
                 <p className="mt-1 text-lg text-slate-300">
-                  Todas as passagens de turno foram concluídas
+                  Todas as ocorrências e passagens de turno foram concluídas
                 </p>
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+              <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
                 {visibleAlerts.map((card) => {
                   const isOpen = card.status === 'OPEN';
-                  const age = getHandoffAgeInfo(card.createdAt, nowMs);
+                  const age = getKioskAlertAge(card.createdAt, nowMs);
                   const isNewlyArrived = Boolean(ops.recentHandoffHighlights[card.id]);
+                  const roomMeta = roomMetaById.get(card.roomId);
+                  const closestTech = isOpen
+                    ? findClosestAvailableTech(roomMeta?.floorNumber)
+                    : null;
 
                   return (
                     <article
                       key={card.id}
-                      className={`flex min-h-0 flex-1 flex-col justify-between rounded-[4px] border-2 bg-ink-800 p-4 ${
+                      className={`flex shrink-0 flex-col gap-1.5 rounded-[4px] border-2 bg-ink-800 p-3.5 ${
                         isOpen ? 'border-alert' : 'border-onsite'
                       } ${isNewlyArrived ? 'animate-handoff-enter animate-handoff-highlight' : ''}`}
                     >
-                      {/* Topo: Código da sala >= 40px mono + Tempo aberto em destaque */}
+                      {/* Topo: Código da sala >= 26px + Prédio + Andar | Badge de tempo aberto */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="font-mono-num text-[42px] font-bold leading-none tracking-tight text-white">
-                            {card.room?.code ?? 'SALA'}
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-mono-num text-[28px] font-bold leading-none tracking-tight text-white">
+                              {card.room?.code ?? 'SALA'}
+                            </span>
+                            {roomMeta && (
+                              <span className="text-base font-semibold text-slate-300">
+                                · {roomMeta.buildingLabel} · {roomMeta.floorName}
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 flex-col items-end gap-1">
-                          <span
-                            className={`font-mono-num rounded-[3px] px-3 py-1 text-xl font-bold leading-none ${
-                              age.severity === 'alert'
-                                ? 'bg-alert text-ink-950'
-                                : age.severity === 'warn'
-                                  ? 'bg-warn text-ink-950'
-                                  : 'border-2 border-line bg-ink-950 text-slate-100'
-                            }`}
-                          >
-                            {age.label}
-                            {age.isStalled ? ' · PARADO' : ''}
-                          </span>
+                        <div className="flex shrink-0 items-center gap-2">
                           <span
                             className={`text-sm font-bold ${
                               isOpen ? 'text-alert' : 'text-onsite'
@@ -535,21 +754,41 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
                           >
                             {isOpen
                               ? '! ABERTO'
-                              : `▲ Com ${card.assignedTo?.name.split(' ')[0] ?? 'TI'}`}
+                              : `▲ ${card.assignedTo?.name.split(' ')[0] ?? 'TI'}`}
+                          </span>
+                          <span
+                            className={`font-mono-num rounded-[3px] px-2.5 py-1 text-base font-bold leading-none ${
+                              age.tier === 'alert'
+                                ? 'animate-pulse bg-alert text-ink-950'
+                                : age.tier === 'warn'
+                                  ? 'bg-warn text-ink-950'
+                                  : 'border-2 border-line bg-ink-950 text-slate-100'
+                            }`}
+                          >
+                            {age.label}
                           </span>
                         </div>
                       </div>
 
-                      {/* Texto secundário >= 22px, contraste AA+ */}
-                      <div className="mt-2 min-h-0 overflow-hidden">
-                        <p className="line-clamp-2 text-[22px] font-bold leading-snug text-white">
-                          {card.problem}
-                        </p>
-                        <p className="mt-1 truncate text-[22px] leading-snug text-slate-200">
-                          <span className="font-bold text-accent">Próx.: </span>
-                          {card.nextStep}
-                        </p>
-                      </div>
+                      {/* Problema + Próximo passo (>= 20px) */}
+                      <p className="line-clamp-2 text-[20px] font-bold leading-snug text-white">
+                        {card.problem}
+                      </p>
+                      <p className="truncate text-[18px] leading-snug text-slate-200">
+                        <span className="font-bold text-accent">Próx.: </span>
+                        {card.nextStep}
+                      </p>
+
+                      {/* Sugestão de proximidade quando houver técnico Livre - apoio */}
+                      {closestTech && (
+                        <div className="mt-0.5 flex items-center gap-1.5 text-sm font-semibold text-ok">
+                          <UserCheck className="h-4 w-4 shrink-0" />
+                          <span className="truncate">
+                            Mais próximo: {closestTech.tech.name.split(' ')[0]} ({closestTech.roomCode}
+                            {closestTech.floorShort ? ` · ${closestTech.floorShort}` : ''})
+                          </span>
+                        </div>
+                      )}
                     </article>
                   );
                 })}
@@ -557,8 +796,54 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
             )}
           </div>
 
-          {/* Próximas 2 Horas — colapsa para uma única linha (~48px) quando vazio */}
-          {upcomingSchedules.length === 0 ? (
+          {/* Faixa inferior direita: Modo Noturno -> "A seguir (Amanhã)" | Normal -> "Próximas 2h" */}
+          {isNightMode ? (
+            <div className="panel-surface flex shrink-0 flex-col p-3.5">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="font-display inline-flex items-center gap-2 text-lg font-bold text-indigo-200">
+                  <Moon className="h-5 w-5 text-indigo-300" />
+                  A seguir (Amanhã)
+                </h2>
+                <span className="font-mono-num rounded-[2px] border border-indigo-400/40 bg-ink-950 px-2 py-0.5 text-xs font-bold text-indigo-200">
+                  {nightPreviewEvents.length}
+                </span>
+              </div>
+
+              {nightPreviewEvents.length === 0 ? (
+                <p className="text-base text-slate-400">
+                  Nenhum evento previsto para a manhã seguinte.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {nightPreviewEvents.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex items-center justify-between gap-3 rounded-[3px] border border-line bg-ink-800 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm">
+                          <span className="font-mono-num font-bold text-indigo-200">
+                            Amanhã {formatTimeHHMM(ev.startsAt)}
+                          </span>
+                          <span className="font-mono-num rounded-[2px] border border-line bg-ink-950 px-1.5 py-0.5 text-xs font-bold text-accent">
+                            {ev.room?.code ?? ev.roomNameRaw}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-base font-bold text-slate-100">
+                          {ev.title}
+                        </p>
+                      </div>
+                      {getScheduleCategory(ev) === 'TI_PREP' && (
+                        <span className="shrink-0 rounded-[2px] bg-warn px-2 py-0.5 text-xs font-bold text-ink-950">
+                          TI
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : upcomingSchedules.length === 0 ? (
             <div className="panel-surface flex h-12 shrink-0 items-center justify-between px-4">
               <span className="font-display inline-flex items-center gap-2 text-base font-bold text-slate-300">
                 <CalendarClock className="h-4 w-4 text-slate-400" />
@@ -569,7 +854,7 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
               </span>
             </div>
           ) : (
-            <div className="panel-surface flex max-h-[34%] shrink-0 flex-col p-3.5">
+            <div className="panel-surface flex max-h-[30%] shrink-0 flex-col p-3.5">
               <div className="mb-2 flex shrink-0 items-center justify-between">
                 <h2 className="font-display inline-flex items-center gap-2 text-lg font-bold text-white">
                   <CalendarClock className="h-5 w-5 text-warn" />
@@ -582,7 +867,8 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
 
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
                 {upcomingSchedules.slice(0, 3).map((ev) => {
-                  const isPending = ev.requiresTiPrep && ev.prepStatus === 'PENDING';
+                  const isTi = getScheduleCategory(ev) === 'TI_PREP';
+                  const isPending = isTi && ev.prepStatus === 'PENDING';
                   const isAssumed = ev.prepStatus === 'ASSUMED';
                   const isDone = ev.prepStatus === 'DONE';
 
@@ -607,7 +893,7 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
                         </p>
                       </div>
 
-                      {ev.requiresTiPrep && (
+                      {isTi && (
                         <span
                           className={`shrink-0 rounded-[2px] px-2.5 py-1 text-sm font-bold ${
                             isPending
@@ -635,38 +921,42 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
         </section>
       </main>
 
-      {/* ZONA 3 — Faixa inferior de equipe (avatar customizado, glifo de status, local e atualizado há X) */}
+      {/* ZONA 3 — Faixa inferior de equipe ampliada (Prédio + Andar + indicador de >15m sem atualização) */}
       <footer className="shrink-0 border-t-2 border-line bg-ink-900 px-4 py-3">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {(state?.users ?? []).map((user) => {
+          {users.map((user) => {
             const pres = STATUS_PRESENTATION[user.status];
             const roomCode = formatCompactRoomLabel(user.currentRoom);
+            const roomMeta = user.currentRoomId ? roomMetaById.get(user.currentRoomId) : undefined;
             const floorName = user.currentRoom
               ? floorNameById.get(user.currentRoom.floorId)
               : null;
             const changedTs = ops.userUpdatedAt[user.id] ?? ops.lastSyncedAt;
+            const isStale = nowMs - changedTs > STALE_TECH_MS;
             const updatedLabel = formatTimeAgoCompact(changedTs, nowMs);
 
             return (
               <div
                 key={user.id}
-                className="flex min-w-0 items-center gap-3 rounded-[3px] border-2 border-line bg-ink-800 px-3 py-2"
+                className={`flex min-w-0 items-center gap-3 rounded-[4px] border-2 border-line bg-ink-800 px-3.5 py-2.5 transition ${
+                  isStale ? 'opacity-60' : ''
+                }`}
               >
                 <MiniAvatar
                   config={user.avatarConfig}
                   fallbackColor={user.avatarColor}
-                  size={48}
+                  size={52}
                   cropHead={true}
                   title={user.name}
                 />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-display truncate text-lg font-bold text-white">
+                    <span className="font-display truncate text-xl font-bold text-white">
                       {user.name.split(' ')[0]}
                     </span>
                     <span
-                      className="shrink-0 rounded-[2px] border px-2 py-0.5 text-sm font-bold"
+                      className="shrink-0 rounded-[2px] border-2 px-2 py-0.5 text-sm font-bold"
                       style={{
                         borderColor: pres.colorHex,
                         color: pres.colorHex,
@@ -679,16 +969,22 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
 
                   <div className="mt-1 flex items-center justify-between gap-2 text-sm">
                     <span className="font-mono-num inline-flex min-w-0 items-center gap-1 font-bold text-slate-100">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      <MapPin className="h-4 w-4 shrink-0 text-accent" />
                       <span className="truncate">
                         {roomCode}
+                        {roomMeta ? ` · ${roomMeta.buildingLabel}` : ''}
                         {floorName
                           ? ` · ${floorName === 'Térreo' ? 'Térreo' : floorName.replace(' Andar', '')}`
                           : ''}
                       </span>
                     </span>
-                    <span className="font-mono-num shrink-0 text-xs text-slate-400">
-                      atualizado {updatedLabel}
+                    <span
+                      className={`font-mono-num inline-flex shrink-0 items-center gap-1 text-xs font-semibold ${
+                        isStale ? 'text-warn' : 'text-slate-400'
+                      }`}
+                    >
+                      {isStale && <Clock className="h-3.5 w-3.5" />}
+                      {updatedLabel}
                     </span>
                   </div>
                 </div>
@@ -698,5 +994,13 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
         </div>
       </footer>
     </div>
+  );
+}
+
+export function KioskPage(props: KioskPageProps) {
+  return (
+    <KioskErrorBoundary>
+      <KioskPageContent {...props} />
+    </KioskErrorBoundary>
   );
 }

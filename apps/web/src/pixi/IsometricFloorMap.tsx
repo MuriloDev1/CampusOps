@@ -385,10 +385,10 @@ export function IsometricFloorMap({
       const labelEl = roomLabelElsRef.current.get(item.room.id);
       const leaderEl = roomLeaderElsRef.current.get(item.room.id);
 
-      const visibleAtLod =
-        item.isSelected ||
-        readOnly ||
-        nextLod === 'high';
+      // No modo Kiosk (readOnly), exibe rótulos APENAS nas salas com alerta, preparo TI ou técnico em atuação
+      const visibleAtLod = readOnly
+        ? item.isRelevantStatus
+        : item.isSelected || nextLod === 'high';
 
       if (labelEl) {
         if (!visibleAtLod) {
@@ -567,19 +567,20 @@ export function IsometricFloorMap({
       currentFloor.gridCols,
       currentFloor.gridRows,
       narrowViewport,
+      readOnly,
     );
     const contentWidth = Math.max(1, bounds.maxX - bounds.minX);
     const contentHeight = Math.max(1, bounds.maxY - bounds.minY);
-    const padX = readOnly ? 14 : 24;
-    const padY = readOnly ? 14 : 24;
+    // No modo Kiosk, aplica ~5% de overscan de segurança para TVs 1080p
+    const padX = readOnly ? Math.max(28, Math.round(width * 0.05)) : 24;
+    const padY = readOnly ? Math.max(24, Math.round(height * 0.05)) : 24;
 
     const rawFitScale = Math.min(
       (width - padX * 2) / contentWidth,
       (height - padY * 2) / contentHeight,
     );
-    // Leve aumento no zoom padrão do Kiosk para aproveitar melhor a área central da TV
-    const fitScale = readOnly ? rawFitScale * 1.1 : rawFitScale;
-    const clampedFit = Math.max(0.32, Math.min(readOnly ? 1.85 : 1.65, fitScale));
+    const fitScale = rawFitScale;
+    const clampedFit = Math.max(0.32, Math.min(readOnly ? 1.65 : 1.65, fitScale));
 
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
@@ -1084,6 +1085,14 @@ export function IsometricFloorMap({
           onRoomClickRef.current?.(clickedRoom);
         },
       });
+      // No modo Kiosk (TV), esmaece salas vazias/sem ocorrência (~45%) para o alerta saltar aos olhos
+      if (readOnly) {
+        const hasOccurrence =
+          alertMeta.kind !== 'NONE' ||
+          (room.pendingPrepCount ?? 0) > 0 ||
+          (room.users?.length ?? 0) > 0;
+        handle.container.alpha = hasOccurrence ? 1 : 0.45;
+      }
       handles.push(handle);
       roomLayer.addChild(handle.container);
     }
