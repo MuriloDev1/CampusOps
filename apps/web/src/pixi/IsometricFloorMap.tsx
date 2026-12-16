@@ -1191,16 +1191,20 @@ export function IsometricFloorMap({
           >
             <div
               className={`font-display inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] border-2 bg-ink-950/95 font-bold uppercase tracking-[0.12em] text-white shadow-[3px_3px_0px_#04070D] ${
-                readOnly ? 'px-3 py-1 text-sm' : 'px-2.5 py-0.5 text-xs'
+                readOnly ? 'px-3.5 py-1.5 text-sm sm:text-base' : 'px-2.5 py-0.5 text-xs'
               }`}
               style={{
                 borderColor: block.accentHex,
-                borderLeftWidth: '5px',
+                borderLeftWidth: readOnly ? '6px' : '5px',
               }}
             >
               <span>{block.facadeLabel}</span>
               {block.pendingCount > 0 && (
-                <span className="font-mono-num rounded-[2px] bg-alert px-1.5 py-0.5 text-[10px] font-bold tracking-normal text-ink-950">
+                <span
+                  className={`font-mono-num rounded-[2px] bg-alert font-bold tracking-normal text-ink-950 ${
+                    readOnly ? 'px-2 py-0.5 text-xs' : 'px-1.5 py-0.5 text-[10px]'
+                  }`}
+                >
                   {block.pendingCount}!
                 </span>
               )}

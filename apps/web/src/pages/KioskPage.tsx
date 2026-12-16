@@ -20,11 +20,31 @@ import {
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
 
 const KIOSK_BG = '#080C14';
-const ROTATE_DURATION_MS = 18_000;
+const DEFAULT_ROTATE_DURATION_MS = 15_000;
 const UPCOMING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 interface KioskPageProps {
   ops: ReturnType<typeof useCampusOpsState>;
+  /** Intervalo configurável de rotação entre andares em ms (padrão: 15000ms) */
+  rotationIntervalMs?: number;
+}
+
+function resolveRotationIntervalMs(propMs?: number): number {
+  if (typeof propMs === 'number' && Number.isFinite(propMs) && propMs >= 3000) {
+    return propMs;
+  }
+  try {
+    const param = new URLSearchParams(window.location.search).get('rotateSec');
+    if (param) {
+      const sec = Number(param);
+      if (Number.isFinite(sec) && sec >= 3 && sec <= 300) {
+        return Math.round(sec * 1000);
+      }
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+  return DEFAULT_ROTATE_DURATION_MS;
 }
 
 function formatTimeHHMM(isoOrMs: string | number): string {
@@ -57,7 +77,11 @@ function playSoftAlertTone(): void {
   }
 }
 
-export function KioskPage({ ops }: KioskPageProps) {
+export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
+  const effectiveRotateMs = useMemo(
+    () => resolveRotationIntervalMs(rotationIntervalMs),
+    [rotationIntervalMs],
+  );
   const [now, setNow] = useState(() => new Date());
   const [rotationProgress, setRotationProgress] = useState(0);
   // Som opcional de novo alerta — desligado por padrão
@@ -86,27 +110,30 @@ export function KioskPage({ ops }: KioskPageProps) {
   const floors = ops.state?.floors ?? [];
   const handoffs = ops.state?.handoffs ?? [];
 
-  // Resumo por andar (alertas OPEN e técnicos)
+  // Resumo por andar (alertas OPEN, preparos TI pendentes e técnicos)
   const floorSummaries = useMemo(() => {
     return floors.map((floor) => {
       const roomIds = new Set(floor.rooms.map((r) => r.id));
       const openAlerts = handoffs.filter(
         (h) => h.status === 'OPEN' && roomIds.has(h.roomId),
       ).length;
+      const pendingPreps = floor.rooms.reduce((sum, r) => sum + (r.pendingPrepCount ?? 0), 0);
       const techCount = floor.rooms.reduce((sum, r) => sum + (r.users?.length ?? 0), 0);
       return {
         floor,
         openAlerts,
+        pendingPreps,
+        pendingTotal: openAlerts + pendingPreps,
         techCount,
       };
     });
   }, [floors, handoffs]);
 
-  // Autofoco de andar: com alerta OPEN > com técnicos > rodízio geral
+  // Autofoco de andar: com pendências (alertas OPEN ou preparos TI) > com técnicos > rodízio geral
   const targetFloorPool = useMemo(() => {
-    const withAlert = floorSummaries.filter((f) => f.openAlerts > 0).map((f) => f.floor.number);
-    if (withAlert.length > 0) {
-      return { mode: 'ALERT' as const, numbers: withAlert };
+    const withPending = floorSummaries.filter((f) => f.pendingTotal > 0).map((f) => f.floor.number);
+    if (withPending.length > 0) {
+      return { mode: 'ALERT' as const, numbers: withPending };
     }
     const withTechs = floorSummaries.filter((f) => f.techCount > 0).map((f) => f.floor.number);
     if (withTechs.length > 0) {
@@ -139,7 +166,7 @@ export function KioskPage({ ops }: KioskPageProps) {
 
     const tick = window.setInterval(() => {
       const elapsed = Date.now() - startedAt;
-      if (elapsed >= ROTATE_DURATION_MS) {
+      if (elapsed >= effectiveRotateMs) {
         startedAt = Date.now();
         setRotationProgress(0);
         ops.setActiveFloorNumber((current) => {
@@ -148,13 +175,13 @@ export function KioskPage({ ops }: KioskPageProps) {
           return nums[nextIdx] ?? nums[0] ?? 1;
         });
       } else {
-        setRotationProgress(Math.min(100, (elapsed / ROTATE_DURATION_MS) * 100));
+        setRotationProgress(Math.min(100, (elapsed / effectiveRotateMs) * 100));
       }
     }, 250);
 
     return () => window.clearInterval(tick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [poolKey]);
+  }, [poolKey, effectiveRotateMs]);
 
   // Alertas ordenados: OPEN primeiro (mais antigo no topo -> destaca 68h PARADO!), depois IN_PROGRESS
   const sortedAlerts = useMemo(() => {
@@ -374,10 +401,10 @@ export function KioskPage({ ops }: KioskPageProps) {
                 </p>
                 <p className="text-xs font-medium text-slate-300">
                   {targetFloorPool.mode === 'ALERT'
-                    ? 'Foco automático: alerta aberto'
+                    ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): andares com pendências`
                     : targetFloorPool.mode === 'TECH'
-                      ? 'Foco automático: equipe em campo'
-                      : 'Rodízio automático de andares'}
+                      ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): equipe em campo`
+                      : `Rodízio automático (${Math.round(effectiveRotateMs / 1000)}s)`}
                 </p>
               </div>
             )}
