@@ -229,7 +229,7 @@ export function IsometricFloorMap({
         oldestOpenCreatedAt: null,
       };
       const visualState = getRoomVisualState(room, alertMeta);
-      const [, east, south] = getRoomCorners(
+      const [, , south] = getRoomCorners(
         room.isoX,
         room.isoY,
         room.isoWidth,
@@ -263,6 +263,7 @@ export function IsometricFloorMap({
             ? 2
             : 3;
 
+      const roomCenter = getRoomCenterIso(room);
       roomsList.push({
         room,
         displayCode: getRoomDisplayCode(room.code),
@@ -274,8 +275,9 @@ export function IsometricFloorMap({
         labelWorldX: south.x,
         labelWorldY: south.y - 4,
         alertMeta,
-        pinWorldX: east.x - 8,
-        pinWorldY: east.y - 40,
+        // Ancora a base da haste do pin de alerta exatamente no centro do piso da sala
+        pinWorldX: roomCenter.x,
+        pinWorldY: roomCenter.y - 4,
       });
 
       const occupants = room.users ?? [];
@@ -464,13 +466,14 @@ export function IsometricFloorMap({
       }
     }
 
-    // 2. Balões e pontos de status dos técnicos acima do avatar, respeitando AABB dos rótulos de sala
+    // 2. Balões e pontos de status dos técnicos ancorados diretamente acima da cabeça do avatar
     const liveAnchors = avatarManagerRef.current?.getLiveAnchors();
     const projectedAvatars = avatarOverlaysRef.current.map((av) => {
       const live = liveAnchors?.get(av.user.id);
       const wx = live ? live.worldX : av.fallbackWorldX;
       const wy = live ? live.worldY : av.fallbackWorldY;
-      const headClearancePx = Math.max(42, Math.round(64 * scale));
+      // Altura proporcional à escala real do sprite (evita bolinhas flutuando longe em zoom afastado)
+      const headClearancePx = Math.max(18, Math.round(54 * scale));
       return {
         av,
         sx: camX + wx * scale,
@@ -487,30 +490,35 @@ export function IsometricFloorMap({
       const hasBubble = Boolean(item.av.bubbleText);
       const isNamed =
         item.av.user.id === activeUserIdRef.current || item.av.user.status === 'IN_TICKET';
-      const halfW = hasBubble ? 102 : isNamed ? 42 : 10;
-      const boxH = hasBubble ? 52 : isNamed ? 24 : 16;
+      const halfW = hasBubble ? 102 : isNamed ? 42 : 8;
+      const boxH = hasBubble ? 52 : isNamed ? 24 : 12;
       let lift = 0;
 
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const bottom = item.sy - lift;
-        const top = bottom - boxH;
-        const left = item.sx - halfW;
-        const right = item.sx + halfW;
+      // Pontos compactos permanecem sempre colados à cabeça do próprio avatar (nunca flutuam para fora da sala)
+      if (isNamed || hasBubble) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const bottom = item.sy - lift;
+          const top = bottom - boxH;
+          const left = item.sx - halfW;
+          const right = item.sx + halfW;
 
-        const collides = occupiedBoxes.some(
-          (b) => left < b.right + 6 && right > b.left - 6 && top < b.bottom + 6 && bottom > b.top - 6,
-        );
-        if (!collides) break;
-        lift += 26;
+          const collides = occupiedBoxes.some(
+            (b) => left < b.right + 4 && right > b.left - 4 && top < b.bottom + 4 && bottom > b.top - 4,
+          );
+          if (!collides) break;
+          lift += 16;
+        }
       }
 
       const finalBottom = item.sy - lift;
-      occupiedBoxes.push({
-        left: item.sx - halfW,
-        right: item.sx + halfW,
-        top: finalBottom - boxH,
-        bottom: finalBottom,
-      });
+      if (isNamed || hasBubble) {
+        occupiedBoxes.push({
+          left: item.sx - halfW,
+          right: item.sx + halfW,
+          top: finalBottom - boxH,
+          bottom: finalBottom,
+        });
+      }
 
       el.style.transform = `translate3d(${Math.round(item.sx)}px, ${Math.round(finalBottom)}px, 0) translate(-50%, -100%)`;
     }
