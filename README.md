@@ -4,6 +4,10 @@ Sistema interno para operação de suporte técnico presencial em campus com vá
 
 A ideia nasceu da rotina real de TI escolar/universitária: saber rapidamente em qual sala cada técnico está, registrar o que ficou pendente na troca de turno, filtrar quais reservas de sala precisam de preparo técnico e manter um painel visível na TV da base.
 
+## Demonstração em vídeo
+
+https://github.com/user-attachments/assets/662e2e7b-c8b0-46d9-ba1a-e74f15bf00b9
+
 ![Mapa operacional](./docs/screenshots/desktop-map.png)
 
 ## Capturas de tela
