@@ -1032,22 +1032,7 @@ export function IsometricFloorMap({
     });
     resizeObserver.observe(containerEl);
 
-    // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
-  useEffect(() => {
-    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
-    const target = visibleRooms.find((r) => r.id === selectedRoomId);
-    if (!target) return;
-    spawnTileRipple(target, 0.9);
-    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
-    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
     return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pulseRoomToken]);
-
-  return () => {
       destroyed = true;
       resizeObserver.disconnect();
       containerEl.removeEventListener('pointerdown', handlePointerDown);
