@@ -38,16 +38,13 @@ import {
 
 TextureStyle.defaultOptions.scaleMode = 'nearest';
 
-const CLOSE_ZOOM_THRESHOLD = 1.35;
-const MEDIUM_ZOOM_THRESHOLD = 0.62;
-const HIGH_ZOOM_THRESHOLD = 0.92;
+const CLOSE_ZOOM_THRESHOLD = 1.25;
+const LOW_ZOOM_THRESHOLD = 0.55;
 
-type ZoomLodLevel = 'low' | 'medium' | 'high';
+type ZoomLodLevel = 'low' | 'high';
 
 function getZoomLod(scale: number): ZoomLodLevel {
-  if (scale < MEDIUM_ZOOM_THRESHOLD) return 'low';
-  if (scale < HIGH_ZOOM_THRESHOLD) return 'medium';
-  return 'high';
+  return scale < LOW_ZOOM_THRESHOLD ? 'low' : 'high';
 }
 
 interface IsometricFloorMapProps {
@@ -127,15 +124,7 @@ function getRoomDetailLine(room: RoomDTO): string {
       : room.equipment === 'PROJECTOR'
         ? 'Projetor'
         : 'Lousa';
-  const mob =
-    room.type === 'COMPUTER_LAB'
-      ? 'PCs'
-      : room.type === 'AUDITORIUM'
-        ? 'Auditório'
-        : room.type === 'TI_BASE'
-          ? 'Base TI'
-          : 'Carteiras';
-  return `${equip} · ${mob}`;
+  return `${equip} · ${room.capacity} lug.`;
 }
 
 export function IsometricFloorMap({
@@ -398,8 +387,8 @@ export function IsometricFloorMap({
 
       const visibleAtLod =
         item.isSelected ||
-        (nextLod === 'high') ||
-        (nextLod === 'medium' && item.isRelevantStatus);
+        readOnly ||
+        nextLod === 'high';
 
       if (labelEl) {
         if (!visibleAtLod) {
@@ -408,8 +397,9 @@ export function IsometricFloorMap({
         } else {
           const sx = Math.round(camX + item.labelWorldX * scale);
           const sy = Math.round(camY + item.labelWorldY * scale);
-          const halfW = Math.max(24, item.displayCode.length * 3.8 + 10);
-          const halfH = isCloseZoomRef.current ? 15 : 10;
+          const charW = readOnly ? 4.8 : 4.2;
+          const halfW = Math.max(readOnly ? 30 : 26, item.displayCode.length * charW + 12);
+          const halfH = isCloseZoomRef.current ? 17 : readOnly ? 13 : 11;
 
           let placedX = sx;
           let placedY = sy;
@@ -580,14 +570,16 @@ export function IsometricFloorMap({
     );
     const contentWidth = Math.max(1, bounds.maxX - bounds.minX);
     const contentHeight = Math.max(1, bounds.maxY - bounds.minY);
-    const padX = 24;
-    const padY = 24;
+    const padX = readOnly ? 14 : 24;
+    const padY = readOnly ? 14 : 24;
 
-    const fitScale = Math.min(
+    const rawFitScale = Math.min(
       (width - padX * 2) / contentWidth,
       (height - padY * 2) / contentHeight,
     );
-    const clampedFit = Math.max(0.32, Math.min(1.65, fitScale));
+    // Leve aumento no zoom padrão do Kiosk para aproveitar melhor a área central da TV
+    const fitScale = readOnly ? rawFitScale * 1.1 : rawFitScale;
+    const clampedFit = Math.max(0.32, Math.min(readOnly ? 1.85 : 1.65, fitScale));
 
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
@@ -906,7 +898,6 @@ export function IsometricFloorMap({
     };
 
     const handlePointerDown = (ev: PointerEvent) => {
-      if (readOnly) return;
       activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
 
       if (activePointers.size >= 2) {
@@ -923,7 +914,7 @@ export function IsometricFloorMap({
     };
 
     const handlePointerMove = (ev: PointerEvent) => {
-      if (readOnly || !activePointers.has(ev.pointerId)) return;
+      if (!activePointers.has(ev.pointerId)) return;
       activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
 
       if (activePointers.size >= 2) {
@@ -989,7 +980,7 @@ export function IsometricFloorMap({
         isPinching = false;
 
         // Duplo toque rápido recentra a câmera no andar/prédio ativo
-        if (!wasGesture && !readOnly) {
+        if (!wasGesture) {
           const now = Date.now();
           if (now - lastTapAt < 300 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 28) {
             lastTapAt = 0;
@@ -1009,7 +1000,6 @@ export function IsometricFloorMap({
     };
 
     const handleWheel = (ev: WheelEvent) => {
-      if (readOnly) return;
       ev.preventDefault();
       const factor = ev.deltaY < 0 ? 1.1 : 0.91;
       applyZoom(factor);
@@ -1216,17 +1206,28 @@ export function IsometricFloorMap({
               className="absolute top-0 left-0 transition-opacity duration-150 will-change-transform"
             >
               <div
-                className={`rounded-[3px] px-1.5 py-0.5 text-center ${
+                className={`rounded-[3px] text-center ${
                   item.isSelected
-                    ? 'border-2 border-sky-400 bg-ink-800 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
-                    : 'border border-line/80 bg-ink-950/90 shadow-[2px_2px_0px_#04070D]'
+                    ? 'border-2 border-sky-400 bg-ink-800 px-2 py-0.5 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                    : readOnly
+                      ? 'border-2 bg-ink-950/95 px-2.5 py-0.5 shadow-[2px_2px_0px_#04070D]'
+                      : 'border border-line bg-ink-950/95 px-2 py-0.5 shadow-[2px_2px_0px_#04070D]'
                 }`}
+                style={readOnly && !item.isSelected ? { borderColor: item.borderHex } : undefined}
               >
-                <div className="font-mono-num whitespace-nowrap text-[11px] font-bold leading-tight text-slate-100">
+                <div
+                  className={`font-mono-num whitespace-nowrap font-bold leading-tight text-slate-50 ${
+                    readOnly ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13px]'
+                  }`}
+                >
                   {item.displayCode}
                 </div>
                 {isCloseZoom && (
-                  <div className="mt-0.5 whitespace-nowrap text-[9px] font-semibold leading-tight text-slate-300">
+                  <div
+                    className={`mt-0.5 whitespace-nowrap font-semibold leading-tight text-slate-300 ${
+                      readOnly ? 'text-[11px]' : 'text-[10px]'
+                    }`}
+                  >
                     {item.detailLine}
                   </div>
                 )}
@@ -1310,56 +1311,58 @@ export function IsometricFloorMap({
         </div>
       )}
 
-      {/* Barra superior do mapa (modo operacional) */}
-      {!readOnly && (
-        <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-20 flex flex-wrap items-start justify-between gap-2">
-          <div className="pointer-events-auto flex flex-wrap items-start gap-2">
-            {topOverlaySlot}
-            {onToggleClickToMove && (
-              <button
-                type="button"
-                onClick={onToggleClickToMove}
-                className={`btn-hard inline-flex items-center gap-1.5 border-2 px-2.5 py-1 text-xs font-semibold transition ${
-                  clickToMoveEnabled
-                    ? 'border-accent bg-ink-900 text-accent hover:bg-ink-800'
-                    : 'border-line bg-ink-900 text-slate-300 hover:border-slate-500'
-                }`}
-                title="Alternar comportamento ao tocar em uma sala"
-              >
-                <MousePointerClick className="h-3.5 w-3.5" />
-                {clickToMoveEnabled ? 'Toque = mover' : 'Toque = selecionar'}
-              </button>
-            )}
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-0.5 rounded-[3px] border-2 border-line bg-ink-900 p-0.5">
+      {/* Barra superior do mapa (modo operacional completo ou controles discretos de zoom no Kiosk) */}
+      <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-20 flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-start gap-2">
+          {!readOnly && topOverlaySlot}
+          {!readOnly && onToggleClickToMove && (
             <button
               type="button"
-              onClick={() => applyZoom(1.16)}
-              className="rounded-[2px] p-1.5 text-slate-300 transition hover:bg-ink-800 hover:text-white"
-              title="Aproximar"
+              onClick={onToggleClickToMove}
+              className={`btn-hard inline-flex items-center gap-1.5 border-2 px-2.5 py-1 text-xs font-semibold transition ${
+                clickToMoveEnabled
+                  ? 'border-accent bg-ink-900 text-accent hover:bg-ink-800'
+                  : 'border-line bg-ink-900 text-slate-300 hover:border-slate-500'
+              }`}
+              title="Alternar comportamento ao tocar em uma sala"
             >
-              <ZoomIn className="h-4 w-4" />
+              <MousePointerClick className="h-3.5 w-3.5" />
+              {clickToMoveEnabled ? 'Toque = mover' : 'Toque = selecionar'}
             </button>
-            <button
-              type="button"
-              onClick={() => applyZoom(0.86)}
-              className="rounded-[2px] p-1.5 text-slate-300 transition hover:bg-ink-800 hover:text-white"
-              title="Afastar"
-            >
-              <ZoomOut className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => fitCameraToFloor(true, true)}
-              className="rounded-[2px] p-1.5 text-slate-300 transition hover:bg-ink-800 hover:text-white"
-              title="Centralizar andar"
-            >
-              <LocateFixed className="h-4 w-4" />
-            </button>
-          </div>
+          )}
         </div>
-      )}
+
+        <div
+          className={`pointer-events-auto flex items-center gap-0.5 rounded-[3px] border-2 border-line bg-ink-900/90 p-0.5 ${
+            readOnly ? 'opacity-80 transition hover:opacity-100' : ''
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => applyZoom(1.16)}
+            className="rounded-[2px] p-1.5 text-slate-300 transition hover:bg-ink-800 hover:text-white"
+            title="Aproximar"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => applyZoom(0.86)}
+            className="rounded-[2px] p-1.5 text-slate-300 transition hover:bg-ink-800 hover:text-white"
+            title="Afastar"
+          >
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => fitCameraToFloor(true, true)}
+            className="rounded-[2px] p-1.5 text-slate-300 transition hover:bg-ink-800 hover:text-white"
+            title="Recentrar andar"
+          >
+            <LocateFixed className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
 
       {/* Pílula flutuante compacta da sala selecionada (exibida apenas em mobile/tablet; desktop já exibe a ficha na lateral) */}
       {!readOnly &&

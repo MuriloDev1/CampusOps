@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   MapPin,
   Radio,
+  SkipForward,
   Users,
   Volume2,
   VolumeX,
@@ -21,6 +22,7 @@ import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
 
 const KIOSK_BG = '#080C14';
 const DEFAULT_ROTATE_DURATION_MS = 15_000;
+const MANUAL_HOLD_DURATION_MS = 30_000;
 const UPCOMING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 interface KioskPageProps {
@@ -84,9 +86,12 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
   );
   const [now, setNow] = useState(() => new Date());
   const [rotationProgress, setRotationProgress] = useState(0);
+  const [manualHoldActive, setManualHoldActive] = useState(false);
+  const [manualResetToken, setManualResetToken] = useState(0);
   // Som opcional de novo alerta — desligado por padrão
   const [soundEnabled, setSoundEnabled] = useState(false);
   const lastPlayedHighlightRef = useRef<string | null>(null);
+  const manualOverrideRef = useRef(false);
 
   // Relógio ao vivo (1s)
   useEffect(() => {
@@ -148,15 +153,18 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
   const poolKey = `${targetFloorPool.mode}:${targetFloorPool.numbers.join(',')}`;
 
   // Mantém o andar ativo dentro do pool de autofoco e gerencia a barra de progresso de rodízio
+  // (com pausa manual de 30s quando o técnico clica manualmente em um andar ou em "Avançar")
   useEffect(() => {
     const nums = targetFloorPool.numbers;
     if (nums.length === 0) return;
 
-    if (!nums.includes(ops.activeFloorNumber)) {
+    const isManualHold = manualOverrideRef.current;
+    if (!isManualHold && !nums.includes(ops.activeFloorNumber)) {
       ops.setActiveFloorNumber(nums[0] ?? 1);
     }
 
-    if (nums.length === 1) {
+    const cycleDurationMs = isManualHold ? MANUAL_HOLD_DURATION_MS : effectiveRotateMs;
+    if (!isManualHold && nums.length === 1) {
       setRotationProgress(100);
       return;
     }
@@ -166,22 +174,42 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
 
     const tick = window.setInterval(() => {
       const elapsed = Date.now() - startedAt;
-      if (elapsed >= effectiveRotateMs) {
+      if (elapsed >= cycleDurationMs) {
         startedAt = Date.now();
         setRotationProgress(0);
+        if (manualOverrideRef.current) {
+          manualOverrideRef.current = false;
+          setManualHoldActive(false);
+        }
         ops.setActiveFloorNumber((current) => {
           const idx = nums.indexOf(current);
           const nextIdx = idx === -1 ? 0 : (idx + 1) % nums.length;
           return nums[nextIdx] ?? nums[0] ?? 1;
         });
       } else {
-        setRotationProgress(Math.min(100, (elapsed / effectiveRotateMs) * 100));
+        setRotationProgress(Math.min(100, (elapsed / cycleDurationMs) * 100));
       }
     }, 250);
 
     return () => window.clearInterval(tick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [poolKey, effectiveRotateMs]);
+  }, [poolKey, effectiveRotateMs, manualResetToken]);
+
+  const handleSelectFloorManual = (floorNumber: number) => {
+    manualOverrideRef.current = true;
+    setManualHoldActive(true);
+    ops.setActiveFloorNumber(floorNumber);
+    setManualResetToken((n) => n + 1);
+  };
+
+  const handleAdvanceNextFloor = () => {
+    const allNums = floorSummaries.map((f) => f.floor.number);
+    const pool = targetFloorPool.numbers.length > 1 ? targetFloorPool.numbers : allNums;
+    if (pool.length === 0) return;
+    const idx = pool.indexOf(ops.activeFloorNumber);
+    const nextFloor = pool[(idx + 1) % pool.length] ?? pool[0] ?? 1;
+    handleSelectFloorManual(nextFloor);
+  };
 
   // Alertas ordenados: OPEN primeiro (mais antigo no topo -> destaca 68h PARADO!), depois IN_PROGRESS
   const sortedAlerts = useMemo(() => {
@@ -266,24 +294,27 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
           </div>
         </div>
 
-        {/* Indicador de rodízio dos 3 andares com barra de progresso (sem interação) */}
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5 overflow-hidden">
+        {/* Abas/indicadores clicáveis de andar + botão discreto "Avançar" (pausa 30s no clique manual) */}
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden">
           {floorSummaries.map(({ floor, openAlerts, techCount }) => {
             const isActive = floor.number === ops.activeFloorNumber;
             const inPool = targetFloorPool.numbers.includes(floor.number);
 
             return (
-              <div
+              <button
                 key={floor.id}
-                className={`relative flex min-w-0 flex-col overflow-hidden rounded-[3px] border-2 px-3.5 py-1.5 ${
+                type="button"
+                onClick={() => handleSelectFloorManual(floor.number)}
+                className={`relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-[3px] border-2 px-3.5 py-1.5 text-left transition hover:brightness-110 ${
                   isActive
                     ? openAlerts > 0
                       ? 'border-alert bg-ink-800 text-white'
                       : 'border-accent bg-ink-800 text-white'
                     : openAlerts > 0
                       ? 'border-alert/70 bg-ink-950 text-slate-200'
-                      : 'border-line bg-ink-950 text-slate-400'
+                      : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
                 }`}
+                title={`Ir para ${floor.name} (pausa o rodízio por 30s)`}
               >
                 <div className="flex items-center gap-2.5">
                   <span className="font-display whitespace-nowrap text-base font-bold">
@@ -312,16 +343,28 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
                     }`}
                     style={{
                       width: isActive
-                        ? `${targetFloorPool.numbers.length > 1 ? rotationProgress : 100}%`
+                        ? `${manualHoldActive || targetFloorPool.numbers.length > 1 ? rotationProgress : 100}%`
                         : inPool
                           ? '0%'
                           : '0%',
                     }}
                   />
                 </div>
-              </div>
+              </button>
             );
           })}
+
+          {floorSummaries.length > 1 && (
+            <button
+              type="button"
+              onClick={handleAdvanceNextFloor}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] border-2 border-line bg-ink-950 px-2.5 py-2 text-xs font-bold text-slate-300 transition hover:border-accent hover:bg-ink-800 hover:text-white"
+              title="Adiantar para o próximo andar agora"
+            >
+              <span>Avançar</span>
+              <SkipForward className="h-3.5 w-3.5 text-accent" />
+            </button>
+          )}
         </div>
 
         {/* Estado de conexão + Som opcional + Relógio grande protegido contra corte */}
@@ -400,11 +443,13 @@ export function KioskPage({ ops, rotationIntervalMs }: KioskPageProps) {
                   {ops.activeFloor.name}
                 </p>
                 <p className="text-xs font-medium text-slate-300">
-                  {targetFloorPool.mode === 'ALERT'
-                    ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): andares com pendências`
-                    : targetFloorPool.mode === 'TECH'
-                      ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): equipe em campo`
-                      : `Rodízio automático (${Math.round(effectiveRotateMs / 1000)}s)`}
+                  {manualHoldActive
+                    ? 'Visualização manual · retomando rodízio em 30s'
+                    : targetFloorPool.mode === 'ALERT'
+                      ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): andares com pendências`
+                      : targetFloorPool.mode === 'TECH'
+                        ? `Rotação automática (${Math.round(effectiveRotateMs / 1000)}s): equipe em campo`
+                        : `Rodízio automático (${Math.round(effectiveRotateMs / 1000)}s)`}
                 </p>
               </div>
             )}
