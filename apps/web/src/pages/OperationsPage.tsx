@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   DoorOpen,
   Info,
   X,
@@ -19,10 +20,11 @@ import { BuildingFilterBar, FloorTabs } from '../components/FloorTabs.js';
 import { HandoffBoard } from '../components/HandoffBoard.js';
 import { QuickStatusPanel } from '../components/QuickStatusPanel.js';
 import { RoomDetailDrawer } from '../components/RoomDetailDrawer.js';
+import { RoomSearch } from '../components/RoomSearch.js';
 import { ScheduleTimeline } from '../components/ScheduleTimeline.js';
 import { TopBar } from '../components/TopBar.js';
 import type { useCampusOpsState } from '../hooks/useCampusOpsState.js';
-import { formatCompactRoomLabel } from '../lib/statusTokens.js';
+import { STATUS_PRESENTATION, formatCompactRoomLabel } from '../lib/statusTokens.js';
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
 import { getBuildingFilterGroup } from '../pixi/iso.js';
 
@@ -102,6 +104,11 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [handoffDraftRoomId, setHandoffDraftRoomId] = useState<string | null>(null);
   const [handoffFormToken, setHandoffFormToken] = useState(0);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [pulseRoomToken, setPulseRoomToken] = useState(0);
+  const [mobileStatusExpanded, setMobileStatusExpanded] = useState(false);
+  const [sheetHeightVh, setSheetHeightVh] = useState<number>(44);
+  const sheetDragStartYRef = useRef<number | null>(null);
+  const sheetDragStartVhRef = useRef<number>(44);
   const didAutoFrameMobileRef = useRef(false);
   const didRestoreSessionRef = useRef(false);
 
@@ -205,6 +212,16 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
     setSelectedRoomId(roomId);
     setSideTab('room');
     setMobileSheetOpen(false);
+  };
+
+  const handleSearchSelectRoom = (room: RoomDTO, floor: FloorWithRoomsDTO) => {
+    ops.setActiveFloorNumber(floor.number);
+    setBuildingFilterId(getBuildingFilterGroup(room.block).id);
+    setSelectedRoomId(room.id);
+    setSideTab('room');
+    setPulseRoomToken((n) => n + 1);
+    setSheetHeightVh(44);
+    setMobileSheetOpen(true);
   };
 
   const handleOpenNewHandoffForRoom = (roomId: string) => {
@@ -321,6 +338,47 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
       />
 
       <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+        {/* Mobile (<640px): cabeçalho "Status operacional" colapsado em 1 linha com botão de expandir */}
+        {ops.activeUser && (
+          <div className="sm:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileStatusExpanded((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 rounded-[3px] border-2 border-line bg-ink-900 px-3 py-1.5 text-xs"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className="text-xs font-bold"
+                  style={{ color: STATUS_PRESENTATION[ops.activeUser.status].colorHex }}
+                >
+                  {STATUS_PRESENTATION[ops.activeUser.status].glyph}
+                </span>
+                <span className="font-display font-bold text-white">Status operacional</span>
+                <span className="truncate text-[11px] text-slate-300">
+                  · {STATUS_PRESENTATION[ops.activeUser.status].shortLabel}
+                </span>
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition ${
+                  mobileStatusExpanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {mobileStatusExpanded && (
+              <div className="mt-2">
+                <QuickStatusPanel
+                  variant="desktop"
+                  activeUser={ops.activeUser}
+                  busy={ops.busyAction === 'status'}
+                  onUpdateStatus={(payload, toastText) =>
+                    void ops.updateActiveUserStatus(payload, toastText)
+                  }
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Desktop: painel de status acima do mapa */}
         <div className="hidden lg:block">
           <QuickStatusPanel
@@ -363,7 +421,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
               }}
             />
 
-            <div className="h-[42vh] max-h-[45vh] min-h-[250px] w-full lg:h-[calc(100vh-340px)] lg:max-h-none lg:min-h-[460px]">
+            <div className="h-[56dvh] min-h-[300px] w-full sm:h-[46vh] lg:h-[calc(100vh-340px)] lg:min-h-[460px]">
               <IsometricFloorMap
                 floor={ops.activeFloor}
                 handoffs={state.handoffs}
@@ -375,6 +433,14 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
                 onToggleClickToMove={() => setClickToMoveEnabled((v) => !v)}
                 onRoomClick={handleRoomClick}
                 onOpenRoomDetails={handleOpenRoomDetails}
+                pulseRoomToken={pulseRoomToken}
+                topOverlaySlot={
+                  <RoomSearch
+                    floors={state.floors}
+                    users={state.users}
+                    onSelectRoom={handleSearchSelectRoom}
+                  />
+                }
                 onBackgroundClick={() => {
                   setSelectedRoomId(null);
                   setMobileSheetOpen(false);
@@ -503,15 +569,48 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
         </div>
       </main>
 
-      {/* Mobile: Bottom Sheet para Sala (ficha técnica + defeitos) / Turno / Agenda */}
+      {/* Mobile: Bottom Sheet arrastável (altura inicial ~44%, expansível até 80%) */}
       {mobileSheetOpen && (
         <div
-          className="fixed inset-x-0 top-0 bottom-[96px] z-30 flex flex-col justify-end bg-black/65 lg:hidden"
+          className="fixed inset-x-0 top-0 bottom-[96px] z-30 flex flex-col justify-end bg-black/55 lg:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileSheetOpen(false);
           }}
         >
-          <div className="panel-surface flex max-h-[78vh] flex-col overflow-hidden rounded-b-none border-b-0 p-3">
+          <div
+            className="panel-surface flex flex-col overflow-hidden rounded-b-none border-b-0 p-3 transition-[height] duration-150"
+            style={{ height: `${sheetHeightVh}dvh` }}
+          >
+            {/* Alça arrastável do bottom sheet */}
+            <div
+              className="mb-2 flex cursor-grab touch-none items-center justify-center py-1 active:cursor-grabbing"
+              onPointerDown={(e) => {
+                sheetDragStartYRef.current = e.clientY;
+                sheetDragStartVhRef.current = sheetHeightVh;
+                (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (sheetDragStartYRef.current === null) return;
+                const deltaY = sheetDragStartYRef.current - e.clientY;
+                const deltaVh = (deltaY / Math.max(1, window.innerHeight)) * 100;
+                const nextVh = Math.max(24, Math.min(82, sheetDragStartVhRef.current + deltaVh));
+                setSheetHeightVh(Math.round(nextVh));
+              }}
+              onPointerUp={() => {
+                if (sheetDragStartYRef.current === null) return;
+                sheetDragStartYRef.current = null;
+                if (sheetHeightVh < 28) {
+                  setMobileSheetOpen(false);
+                  setSheetHeightVh(44);
+                } else if (sheetHeightVh > 62) {
+                  setSheetHeightVh(78);
+                } else {
+                  setSheetHeightVh(44);
+                }
+              }}
+            >
+              <span className="h-1.5 w-12 rounded-full bg-slate-500" />
+            </div>
             {/* Cabeçalho do bottom sheet com abas */}
             <div className="mb-2.5 flex items-center justify-between gap-2 border-b-2 border-line pb-2">
               <div className="flex items-center gap-1">

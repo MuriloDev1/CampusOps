@@ -2011,10 +2011,25 @@ export function buildRoomVisual(
   container.addChild(hoverOverlay);
 
   // Interatividade (desabilitada em Modo Kiosk)
+  // Hit area expandida em +18px ao redor do losango para garantir alvo >= 44px em telas mobile
   if (!options.readOnly) {
     container.eventMode = 'static';
     container.cursor = 'pointer';
-    container.hitArea = new Polygon([n.x, n.y, e.x, e.y, s.x, s.y, w.x, w.y]);
+    const cx = (n.x + s.x) / 2;
+    const cy = (n.y + s.y) / 2;
+    const expandHit = (pt: { x: number; y: number }) => {
+      const dx = pt.x - cx;
+      const dy = pt.y - cy;
+      const len = Math.hypot(dx, dy) || 1;
+      return [pt.x + (dx / len) * 18, pt.y + (dy / len) * 18];
+    };
+    const hitPts = [
+      ...expandHit(n),
+      ...expandHit(e),
+      ...expandHit(s),
+      ...expandHit(w),
+    ];
+    container.hitArea = new Polygon(hitPts);
 
     container.on('pointerover', () => {
       hoverOverlay.visible = true;

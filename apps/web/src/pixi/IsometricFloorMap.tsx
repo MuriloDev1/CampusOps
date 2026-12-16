@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Application, Container, Graphics, TextureStyle } from 'pixi.js';
 import { FileText, LocateFixed, MousePointerClick, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
@@ -64,6 +64,10 @@ interface IsometricFloorMapProps {
   onOpenRoomDetails?: (room: RoomDTO) => void;
   onBackgroundClick?: () => void;
   backgroundHex?: string;
+  /** Slot opcional para barra de busca (RoomSearch) sobreposta ao canvas */
+  topOverlaySlot?: ReactNode;
+  /** Token incremental para disparar pulso visual de ~2s na sala selecionada (ex.: resultado de busca) */
+  pulseRoomToken?: number;
 }
 
 interface ActiveRipple {
@@ -148,6 +152,8 @@ export function IsometricFloorMap({
   onOpenRoomDetails,
   onBackgroundClick,
   backgroundHex = '#080C14',
+  topOverlaySlot,
+  pulseRoomToken = 0,
 }: IsometricFloorMapProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef<Application | null>(null);
@@ -680,7 +686,7 @@ export function IsometricFloorMap({
     fitCameraToFloor(false, false);
   };
 
-  const spawnTileRipple = (room: RoomDTO) => {
+  const spawnTileRipple = (room: RoomDTO, duration = 0.38) => {
     if (prefersReducedMotion() || !rippleLayerRef.current) return;
     const g = new Graphics();
     rippleLayerRef.current.addChild(g);
@@ -688,7 +694,7 @@ export function IsometricFloorMap({
       graphics: g,
       room,
       elapsed: 0,
-      duration: 0.38,
+      duration,
     });
   };
 
@@ -1026,7 +1032,22 @@ export function IsometricFloorMap({
     });
     resizeObserver.observe(containerEl);
 
+    // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
+  useEffect(() => {
+    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
+    const target = visibleRooms.find((r) => r.id === selectedRoomId);
+    if (!target) return;
+    spawnTileRipple(target, 0.9);
+    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
+    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
     return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pulseRoomToken]);
+
+  return () => {
       destroyed = true;
       resizeObserver.disconnect();
       containerEl.removeEventListener('pointerdown', handlePointerDown);
@@ -1133,6 +1154,21 @@ export function IsometricFloorMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRoomId]);
 
+  // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
+  useEffect(() => {
+    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
+    const target = visibleRooms.find((r) => r.id === selectedRoomId);
+    if (!target) return;
+    spawnTileRipple(target, 0.9);
+    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
+    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pulseRoomToken]);
+
   return (
     <div
       className="relative h-full w-full overflow-hidden rounded-[4px] border-2 border-line"
@@ -1217,7 +1253,22 @@ export function IsometricFloorMap({
             const age = item.alertMeta.oldestOpenCreatedAt
               ? getHandoffAgeInfo(item.alertMeta.oldestOpenCreatedAt)
               : null;
-            return (
+            // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
+  useEffect(() => {
+    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
+    const target = visibleRooms.find((r) => r.id === selectedRoomId);
+    if (!target) return;
+    spawnTileRipple(target, 0.9);
+    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
+    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pulseRoomToken]);
+
+  return (
               <div
                 key={`alert-pin-${item.room.id}`}
                 ref={(el) => {
@@ -1287,8 +1338,9 @@ export function IsometricFloorMap({
 
       {/* Barra superior do mapa (modo operacional) */}
       {!readOnly && (
-        <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-20 flex flex-wrap items-start justify-between gap-2">
+          <div className="pointer-events-auto flex flex-wrap items-start gap-2">
+            {topOverlaySlot}
             {onToggleClickToMove && (
               <button
                 type="button"
@@ -1346,7 +1398,22 @@ export function IsometricFloorMap({
           const openAlerts = selectedOverlay.alertMeta.openCount;
           const pendingPrep = sr.pendingPrepCount ?? 0;
 
-          return (
+          // Pulso visual de ~2s na sala selecionada ao vir de uma busca (RoomSearch)
+  useEffect(() => {
+    if (!pixiReady || !selectedRoomId || pulseRoomToken <= 0) return;
+    const target = visibleRooms.find((r) => r.id === selectedRoomId);
+    if (!target) return;
+    spawnTileRipple(target, 0.9);
+    const t1 = window.setTimeout(() => spawnTileRipple(target, 0.9), 550);
+    const t2 = window.setTimeout(() => spawnTileRipple(target, 0.9), 1100);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pulseRoomToken]);
+
+  return (
             <div className="pointer-events-auto absolute inset-x-2.5 bottom-2.5 z-10 flex items-center justify-between gap-2 rounded-[4px] border-2 border-sky-400/80 bg-ink-950/95 px-2.5 py-2 shadow-[0_6px_18px_rgba(4,7,13,0.85)] backdrop-blur-xs md:hidden">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
