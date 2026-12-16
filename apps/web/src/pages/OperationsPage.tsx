@@ -18,6 +18,7 @@ import type {
 import { AvatarCustomizerModal } from '../components/AvatarCustomizerModal.js';
 import { BuildingFilterBar, FloorTabs } from '../components/FloorTabs.js';
 import { HandoffBoard } from '../components/HandoffBoard.js';
+import { KnowledgeAssistant } from '../components/KnowledgeAssistant.js';
 import { QuickStatusPanel } from '../components/QuickStatusPanel.js';
 import { RoomDetailDrawer } from '../components/RoomDetailDrawer.js';
 import { RoomSearch } from '../components/RoomSearch.js';
@@ -104,6 +105,9 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [handoffDraftRoomId, setHandoffDraftRoomId] = useState<string | null>(null);
   const [handoffFormToken, setHandoffFormToken] = useState(0);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
+  const [knowledgeInitialRoomId, setKnowledgeInitialRoomId] = useState<string | null>(null);
+  const [knowledgeFocusEntryId, setKnowledgeFocusEntryId] = useState<string | null>(null);
   const [pulseRoomToken, setPulseRoomToken] = useState(0);
   const [mobileStatusExpanded, setMobileStatusExpanded] = useState(false);
   const [sheetHeightVh, setSheetHeightVh] = useState<number>(44);
@@ -210,6 +214,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
       setBuildingFilterId('ALL');
     }
     setSelectedRoomId(roomId);
+    setPulseRoomToken((n) => n + 1);
     setSideTab('room');
     setMobileSheetOpen(false);
   };
@@ -229,6 +234,12 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
     setHandoffFormToken((n) => n + 1);
     setSideTab('handoffs');
     setMobileSheetOpen(true);
+  };
+
+  const handleOpenKnowledge = (entryId?: string, roomId?: string) => {
+    setKnowledgeFocusEntryId(entryId ?? null);
+    setKnowledgeInitialRoomId(roomId ?? null);
+    setKnowledgeModalOpen(true);
   };
 
   const openMobileTab = (tab: SideTab) => {
@@ -277,6 +288,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
           activeUser={ops.activeUser}
           handoffs={state.handoffs}
           schedules={state.schedules}
+          knowledgeEntries={ops.knowledgeEntries}
           busyAction={ops.busyAction}
           onClose={() => {
             setSelectedRoomId(null);
@@ -286,6 +298,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
             void ops.moveActiveUserToRoom(room.id, formatCompactRoomLabel(room))
           }
           onOpenNewHandoff={handleOpenNewHandoffForRoom}
+          onOpenKnowledge={handleOpenKnowledge}
           onAssumeHandoff={(id) => void ops.assumeHandoff(id)}
           onResolveHandoff={(id) => void ops.resolveHandoff(id)}
           onAssumeSchedule={(id, moveTech = true) => void ops.assumeSchedule(id, moveTech)}
@@ -333,6 +346,7 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
         onSelectUser={ops.setActiveUserId}
         connectionStatus={ops.connectionStatus}
         onOpenAvatarModal={() => setAvatarModalOpen(true)}
+        onOpenKnowledge={() => handleOpenKnowledge(undefined, selectedRoomId ?? undefined)}
         onOpenKiosk={onOpenKiosk}
         onRefresh={() => void ops.refreshState(true)}
       />
@@ -685,6 +699,24 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
         saving={ops.busyAction === 'avatar'}
         onClose={() => setAvatarModalOpen(false)}
         onSave={ops.updateActiveUserAvatar}
+      />
+
+      {/* Modal Assistente TI & Base de Conhecimento (Runbooks / Soluções) */}
+      <KnowledgeAssistant
+        open={knowledgeModalOpen}
+        entries={ops.knowledgeEntries}
+        floors={state.floors}
+        initialRoomId={knowledgeInitialRoomId}
+        focusEntryId={knowledgeFocusEntryId}
+        busyAction={ops.busyAction}
+        onClose={() => setKnowledgeModalOpen(false)}
+        onFocusRoom={(roomId, floorId) => {
+          setKnowledgeModalOpen(false);
+          handleFocusRoom(roomId, floorId);
+        }}
+        onCreate={ops.createKnowledge}
+        onUpdate={ops.editKnowledge}
+        onDelete={ops.removeKnowledge}
       />
 
       {/* Toast flutuante com ação Desfazer */}
