@@ -275,6 +275,67 @@ export function drawFloorPlatform(rooms: readonly RoomDTO[]): Graphics {
   const slabDepth = 16;
   const pad = 0.45;
 
+  // Passarelas neutras (2-3 tiles) ligando A-B-C e Anexo Fund 1 <-> Prédio C
+  const byKey = new Map(
+    islands.filter((i) => i.buildingKey !== null).map((i) => [i.buildingKey!, i]),
+  );
+  const walkwayPairs: Array<[string, string]> = [
+    ['A', 'B'],
+    ['A', 'C'],
+    ['B', 'C'],
+    ['FUND1', 'C'],
+  ];
+
+  for (const [k1, k2] of walkwayPairs) {
+    const a = byKey.get(k1 as never);
+    const b = byKey.get(k2 as never);
+    if (!a || !b) continue;
+
+    // Conecta verticalmente (A->B, A->C, FUND1->C) ou horizontalmente (B->C)
+    const verticalGap = b.minGy - a.maxGy;
+    const horizontalGap = b.minGx - a.maxGx;
+
+    if (verticalGap > 0.2 && verticalGap <= 8) {
+      const overlapMinX = Math.max(a.minGx, b.minGx);
+      const overlapMaxX = Math.min(a.maxGx, b.maxGx);
+      const midX =
+        overlapMaxX > overlapMinX
+          ? (overlapMinX + overlapMaxX) / 2
+          : (a.minGx + a.maxGx + b.minGx + b.maxGx) / 4;
+      const wGx = midX - 1.1;
+      const wGy = a.maxGy + pad - 0.1;
+      const wGh = Math.max(0.5, verticalGap - pad * 2 + 0.2);
+      const [wn, we, ws, ww] = getRoomCorners(wGx, wGy, 2.2, wGh);
+      g.poly([wn.x, wn.y, we.x, we.y, ws.x, ws.y, ww.x, ww.y])
+        .fill({ color: 0x162030, alpha: 0.92 })
+        .stroke({ width: 1.2, color: 0x334155, alpha: 0.75 });
+      const cStart = gridToIso(midX, wGy + 0.15);
+      const cEnd = gridToIso(midX, wGy + wGh - 0.15);
+      g.moveTo(cStart.x, cStart.y)
+        .lineTo(cEnd.x, cEnd.y)
+        .stroke({ width: 1, color: 0x475569, alpha: 0.6 });
+    } else if (horizontalGap > 0.2 && horizontalGap <= 8) {
+      const overlapMinY = Math.max(a.minGy, b.minGy);
+      const overlapMaxY = Math.min(a.maxGy, b.maxGy);
+      const midY =
+        overlapMaxY > overlapMinY
+          ? (overlapMinY + overlapMaxY) / 2
+          : (a.minGy + a.maxGy + b.minGy + b.maxGy) / 4;
+      const wGx = a.maxGx + pad - 0.1;
+      const wGy = midY - 1.1;
+      const wGw = Math.max(0.5, horizontalGap - pad * 2 + 0.2);
+      const [wn, we, ws, ww] = getRoomCorners(wGx, wGy, wGw, 2.2);
+      g.poly([wn.x, wn.y, we.x, we.y, ws.x, ws.y, ww.x, ww.y])
+        .fill({ color: 0x162030, alpha: 0.92 })
+        .stroke({ width: 1.2, color: 0x334155, alpha: 0.75 });
+      const cStart = gridToIso(wGx + 0.15, midY);
+      const cEnd = gridToIso(wGx + wGw - 0.15, midY);
+      g.moveTo(cStart.x, cStart.y)
+        .lineTo(cEnd.x, cEnd.y)
+        .stroke({ width: 1, color: 0x475569, alpha: 0.6 });
+    }
+  }
+
   for (const island of islands) {
     const minGx = island.minGx - pad;
     const minGy = island.minGy - pad;

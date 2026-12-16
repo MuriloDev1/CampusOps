@@ -23,6 +23,7 @@ import {
   getRoomCenterIso,
   getRoomCorners,
   getRoomVisualState,
+  getRoomsForBuildingFocus,
   resolveRoomAvatarPosition,
   resolveSpreadRoomPositions,
   type BuildingBlockBounds,
@@ -158,13 +159,16 @@ export function IsometricFloorMap({
   const floorRef = useRef(floor);
   const activeUserIdRef = useRef(activeUserId);
 
+  // Mantém TODOS os prédios do andar renderizados; buildingFilterId enquadra a câmera sem esconder os demais
   const visibleRooms = useMemo<RoomDTO[]>(() => {
     if (!floor) return [];
-    return filterAndSpaceFloorRooms(floor, buildingFilterId);
+    return filterAndSpaceFloorRooms(floor, buildingFilterId, false);
   }, [floor, buildingFilterId]);
 
   const visibleRoomsRef = useRef<RoomDTO[]>(visibleRooms);
   visibleRoomsRef.current = visibleRooms;
+  const buildingFilterIdRef = useRef<string | null>(buildingFilterId);
+  buildingFilterIdRef.current = buildingFilterId;
 
   const cameraScaleRef = useRef(1);
   const panOffsetRef = useRef({ x: 0, y: 0 });
@@ -400,10 +404,38 @@ export function IsometricFloorMap({
   const syncOverlayPositionsRef = useRef(syncOverlayPositions);
   syncOverlayPositionsRef.current = syncOverlayPositions;
 
-  const computeIdealCamera = (focusRoom?: RoomDTO | null) => {
+  const clampPanOffset = (
+    rawPanX: number,
+    rawPanY: number,
+    scale: number,
+  ): { x: number; y: number } => {
     const app = appRef.current;
     const currentFloor = floorRef.current;
-    const rooms = visibleRoomsRef.current;
+    if (!app || !currentFloor) return { x: rawPanX, y: rawPanY };
+    const bounds = computeRoomsIsoBounds(
+      visibleRoomsRef.current,
+      currentFloor.gridCols,
+      currentFloor.gridRows,
+      app.screen.width < 640,
+    );
+    const halfContentW = ((bounds.maxX - bounds.minX) * scale) / 2;
+    const halfContentH = ((bounds.maxY - bounds.minY) * scale) / 2;
+    const margin = 120;
+    const maxPanX = Math.max(margin, halfContentW + app.screen.width * 0.25);
+    const maxPanY = Math.max(margin, halfContentH + app.screen.height * 0.25);
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, rawPanX)),
+      y: Math.max(-maxPanY, Math.min(maxPanY, rawPanY)),
+    };
+  };
+
+  const computeIdealCamera = (
+    focusRoom?: RoomDTO | null,
+    overrideBuildingId?: string | null,
+  ) => {
+    const app = appRef.current;
+    const currentFloor = floorRef.current;
+    const allRooms = visibleRoomsRef.current;
     if (!app || !currentFloor) return null;
 
     const width = app.screen.width;
@@ -411,16 +443,20 @@ export function IsometricFloorMap({
     if (width <= 0 || height <= 0) return null;
 
     const narrowViewport = width < 640;
+    const targetBuilding =
+      overrideBuildingId !== undefined ? overrideBuildingId : buildingFilterIdRef.current;
+    const targetRooms = getRoomsForBuildingFocus(allRooms, targetBuilding);
+
     const bounds = computeRoomsIsoBounds(
-      rooms,
+      targetRooms,
       currentFloor.gridCols,
       currentFloor.gridRows,
       narrowViewport,
     );
     const contentWidth = Math.max(1, bounds.maxX - bounds.minX);
     const contentHeight = Math.max(1, bounds.maxY - bounds.minY);
-    const padX = narrowViewport ? 18 : readOnly ? 20 : 24;
-    const padY = height < 360 ? 14 : readOnly ? 16 : 20;
+    const padX = 24;
+    const padY = 24;
 
     const fitScale = Math.min(
       (width - padX * 2) / contentWidth,
@@ -436,7 +472,6 @@ export function IsometricFloorMap({
       const focusScale = Math.min(1.55, Math.max(clampedFit, Math.min(1.22, clampedFit * 1.15)));
       const targetIsoX = narrowViewport ? roomCenter.x : centerX * 0.25 + roomCenter.x * 0.75;
       const targetIsoY = narrowViewport ? roomCenter.y : centerY * 0.25 + roomCenter.y * 0.75;
-      // Sobe levemente o foco no mobile para a pílula inferior nunca cobrir o avatar
       const verticalLift = narrowViewport ? -18 : 0;
       return {
         scale: focusScale,
@@ -474,7 +509,7 @@ export function IsometricFloorMap({
     cameraTweenRef.current = {
       active: true,
       elapsed: 0,
-      duration: 0.25,
+      duration: 0.3,
       startX: world.position.x,
       startY: world.position.y,
       startScale: world.scale.x || 1,
@@ -511,10 +546,12 @@ export function IsometricFloorMap({
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
     const scale = cameraScaleRef.current;
+    const clamped = clampPanOffset(panOffsetRef.current.x, panOffsetRef.current.y, scale);
+    panOffsetRef.current = clamped;
     cameraTweenRef.current.active = false;
     applyCameraImmediate(
-      app.screen.width / 2 - centerX * scale + panOffsetRef.current.x,
-      app.screen.height / 2 - centerY * scale + panOffsetRef.current.y,
+      app.screen.width / 2 - centerX * scale + clamped.x,
+      app.screen.height / 2 - centerY * scale + clamped.y,
       scale,
     );
   };
@@ -697,6 +734,9 @@ export function IsometricFloorMap({
     let pinchStartScale = 1;
     let pinchAnchorWorldX = 0;
     let pinchAnchorWorldY = 0;
+    let lastTapAt = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
 
     const getTwoPointers = (): [{ x: number; y: number }, { x: number; y: number }] | null => {
       const pts = Array.from(activePointers.values());
@@ -820,7 +860,22 @@ export function IsometricFloorMap({
       }
 
       if (activePointers.size === 0) {
+        const wasGesture = isDragging || isPinching;
         isPinching = false;
+
+        // Duplo toque rápido recentra a câmera no andar/prédio ativo
+        if (!wasGesture && !readOnly) {
+          const now = Date.now();
+          if (now - lastTapAt < 300 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 28) {
+            lastTapAt = 0;
+            fitCameraToFloor(true, true);
+          } else {
+            lastTapAt = now;
+            lastTapX = ev.clientX;
+            lastTapY = ev.clientY;
+          }
+        }
+
         setTimeout(() => {
           isDragging = false;
           didDragRef.current = false;

@@ -26,6 +26,25 @@ import { formatCompactRoomLabel } from '../lib/statusTokens.js';
 import { IsometricFloorMap } from '../pixi/IsometricFloorMap.js';
 import { getBuildingFilterGroup } from '../pixi/iso.js';
 
+const SESSION_FLOOR_KEY = 'campusops:lastFloorNumber';
+const SESSION_BUILDING_KEY = 'campusops:lastBuildingFilterId';
+
+function readSessionValue(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionValue(key: string, value: string): void {
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // ignora ambientes sem sessionStorage
+  }
+}
+
 function isMobileViewport(): boolean {
   return typeof window !== 'undefined' && window.innerWidth < 768;
 }
@@ -74,7 +93,9 @@ interface OperationsPageProps {
 
 export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-  const [buildingFilterId, setBuildingFilterId] = useState<string>('ALL');
+  const [buildingFilterId, setBuildingFilterId] = useState<string>(
+    () => readSessionValue(SESSION_BUILDING_KEY) ?? 'ALL',
+  );
   const [sideTab, setSideTab] = useState<SideTab>('handoffs');
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [clickToMoveEnabled, setClickToMoveEnabled] = useState(true);
@@ -82,12 +103,39 @@ export function OperationsPage({ ops, onOpenKiosk }: OperationsPageProps) {
   const [handoffFormToken, setHandoffFormToken] = useState(0);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const didAutoFrameMobileRef = useRef(false);
+  const didRestoreSessionRef = useRef(false);
 
-  // Auto-enquadramento inicial no celular: foca no prédio do técnico ativo ou com alertas
+  // Restaura último andar salvo em sessionStorage (se existir)
+  useEffect(() => {
+    if (didRestoreSessionRef.current || !ops.state) return;
+    didRestoreSessionRef.current = true;
+    const savedFloorRaw = readSessionValue(SESSION_FLOOR_KEY);
+    if (savedFloorRaw !== null) {
+      const savedFloorNum = Number(savedFloorRaw);
+      if (
+        Number.isInteger(savedFloorNum) &&
+        ops.state.floors.some((f) => f.number === savedFloorNum)
+      ) {
+        ops.setActiveFloorNumber(savedFloorNum);
+      }
+    }
+  }, [ops]);
+
+  // Persiste último andar e prédio ativo em sessionStorage
+  useEffect(() => {
+    writeSessionValue(SESSION_FLOOR_KEY, String(ops.activeFloorNumber));
+  }, [ops.activeFloorNumber]);
+
+  useEffect(() => {
+    writeSessionValue(SESSION_BUILDING_KEY, buildingFilterId);
+  }, [buildingFilterId]);
+
+  // Auto-enquadramento inicial no celular: foca no prédio do técnico ativo ou com alertas (se não houver sessão salva)
   useEffect(() => {
     if (didAutoFrameMobileRef.current || !ops.activeFloor || !ops.state) return;
     didAutoFrameMobileRef.current = true;
-    if (isMobileViewport()) {
+    const savedBuilding = readSessionValue(SESSION_BUILDING_KEY);
+    if (isMobileViewport() && !savedBuilding) {
       setBuildingFilterId(
         pickDefaultMobileBuilding(ops.activeFloor, ops.activeUser, ops.state.handoffs),
       );

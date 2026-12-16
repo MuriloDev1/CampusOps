@@ -177,15 +177,26 @@ export function getBuildingFilterGroup(block: string): {
 }
 
 /**
- * Aplica espaçamento visual extra entre prédios separados (sem alterar coordenadas do banco)
- * para que cada prédio apareça como uma ilha bem espaçada quando "Todos os Prédios" está ativo.
+ * Tabela de layout cliente (offsets em tiles por prédio) para compactar gaps entre ilhas
+ * mantendo a topologia real (A-B-C próximos, Fund 1 atrás, E/F/P separados com gap >= 2 tiles)
+ * sem alterar coordenadas no banco.
  */
+export const BUILDING_LAYOUT: Record<BuildingKey, { dx: number; dy: number }> = {
+  A: { dx: 0, dy: 0 },
+  B: { dx: 0, dy: -1 },
+  C: { dx: 0, dy: -1 },
+  E: { dx: 2, dy: 0 },
+  F: { dx: 2, dy: -1 },
+  P: { dx: 0, dy: 1 },
+  FUND1: { dx: 0, dy: 0 },
+  AUD: { dx: 0, dy: -1 },
+  PATIO: { dx: 0, dy: -1 },
+  ENTRADA: { dx: 0, dy: -2 },
+};
+
 export function getVisualRoomOffset(block: string): { dx: number; dy: number } {
-  const norm = block.toLowerCase();
-  if (norm.includes('prédio e')) return { dx: 4, dy: 0 };
-  if (norm.includes('prédio f')) return { dx: 4, dy: 0 };
-  if (norm.includes('prédio p')) return { dx: 0, dy: 3 };
-  return { dx: 0, dy: 0 };
+  const key = resolveBuildingKey(block);
+  return key ? BUILDING_LAYOUT[key] : { dx: 0, dy: 0 };
 }
 
 export function toVisualRoom(room: RoomDTO): RoomDTO {
@@ -198,16 +209,37 @@ export function toVisualRoom(room: RoomDTO): RoomDTO {
   };
 }
 
+/**
+ * Retorna TODAS as salas do andar com os offsets de BUILDING_LAYOUT aplicados.
+ * Mantém a assinatura pública de `filterAndSpaceFloorRooms` compatível: quando `hideOthers`
+ * é false (padrão da Etapa 2), mantém todos os prédios visíveis e usa o filtro apenas para enquadrar a câmera.
+ */
 export function filterAndSpaceFloorRooms(
   floor: FloorWithRoomsDTO,
   buildingFilterId: string | null,
+  hideOthers = false,
 ): RoomDTO[] {
   const matching =
-    !buildingFilterId || buildingFilterId === 'ALL'
+    !hideOthers || !buildingFilterId || buildingFilterId === 'ALL'
       ? floor.rooms
       : floor.rooms.filter((r) => getBuildingFilterGroup(r.block).id === buildingFilterId);
 
   return matching.map(toVisualRoom);
+}
+
+/**
+ * Seleciona apenas o subconjunto de salas de um prédio específico (já com offsets aplicados)
+ * para cálculo de enquadramento da câmera sem esconder os demais prédios.
+ */
+export function getRoomsForBuildingFocus(
+  spacedRooms: readonly RoomDTO[],
+  buildingFilterId: string | null,
+): RoomDTO[] {
+  if (!buildingFilterId || buildingFilterId === 'ALL') {
+    return [...spacedRooms];
+  }
+  const subset = spacedRooms.filter((r) => getBuildingFilterGroup(r.block).id === buildingFilterId);
+  return subset.length > 0 ? subset : [...spacedRooms];
 }
 
 /**
