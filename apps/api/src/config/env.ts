@@ -19,7 +19,7 @@ const envSchema = z.object({
   API_HOST: z.string().min(1).optional(),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
   SCHEDULE_SYNC_ENABLED: booleanFromEnv,
-  SCHEDULE_SYNC_URL: z.string().url().default('https://centroapoio.com.br'),
+  SCHEDULE_SYNC_URL: z.string().url().default('http://centroapoio.com.br'),
   SCHEDULE_SYNC_INTERVAL_MS: z.coerce.number().int().min(15_000).default(5 * 60 * 1000),
   SCHEDULE_SYNC_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   SCHEDULE_SYNC_COOKIE: z.string().optional(),

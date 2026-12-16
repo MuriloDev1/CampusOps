@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import {
   HandoffStatus,
+  KnowledgeCategory,
   Prisma,
   PrismaClient,
   RoomEquipment,
@@ -60,30 +61,30 @@ const FLOORS_SEED = [
   {
     number: 0,
     name: 'Térreo',
-    description: 'Auditório (166 lug.), Prédios E/F/P/C, Fund 1 e Ilha Provisória (SETORES A DEFINIR)',
-    gridCols: 35,
+    description: 'Hall de Entrada (CAA, MKT, Atendimento, Sec. Prof.), Pátio (Lanchonete & Auditório), Fund 1 (Coord. & Cozinha), Prédios C, P, E e F',
+    gridCols: 34,
     gridRows: 26,
   },
   {
     number: 1,
     name: '1º Andar',
-    description: 'Prédio E · Apoio TI, Fortran & Jüri, Prédio A, B (Auditório B1.1), C e P (Foto)',
+    description: 'Prédio A (Salas, Prof., Diretoria/Sec. & Coord. F2), Prédio B (B1.1), Prédio C, Prédio P e Prédio E · Apoio TI',
     gridCols: 34,
-    gridRows: 22,
+    gridRows: 26,
   },
   {
     number: 2,
     name: '2º Andar',
-    description: 'Prédio E (Lab. Jobs & E2.2–E2.9), Prédio A, Prédio C e Prédio P',
+    description: 'Prédio E (Lab. Jobs & E2.2–E2.9), Prédio A (Salas & Coord. Médio), Prédio C e Prédio P',
     gridCols: 33,
     gridRows: 23,
   },
   {
     number: 3,
     name: '3º Andar',
-    description: 'Prédio A (Labs Pascal, Boole, Eniac, Holerith, Ada & Auditórios) e Prédio E (E3.1–E3.6)',
+    description: 'Prédio A (Labs Informática & Auditórios), Prédio C (DP, Compras & TI Infra) e Prédio E (E3.1–E3.6)',
     gridCols: 28,
-    gridRows: 15,
+    gridRows: 20,
   },
 ];
 
@@ -91,52 +92,46 @@ const ROOMS_SEED: RoomSeedInput[] = [
   // =========================================================================
   // TÉRREO (level: 0) — 18 salas
   // =========================================================================
-  // Anexo Fund 1 / Anos Iniciais (colado atrás do complexo A/B/C)
+  // Anexo Fund 1 / Anos Iniciais (com Coordenação Fund 1 e Cozinha do Fund 1)
   { code: 'G4', name: 'Sala G4 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 24, isComputerLab: false, isoX: 0, isoY: 0, isoWidth: 3, isoHeight: 3 },
   { code: 'G5', name: 'Sala G5 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 24, isComputerLab: false, isoX: 3, isoY: 0, isoWidth: 3, isoHeight: 3 },
   { code: 'd.t.3', name: 'Sala d.t.3 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 25, isComputerLab: false, isoX: 6, isoY: 0, isoWidth: 3, isoHeight: 3 },
   { code: 'd.t.4', name: 'Sala d.t.4 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 25, isComputerLab: false, isoX: 9, isoY: 0, isoWidth: 3, isoHeight: 3 },
+  { code: 'COORD-F1', name: 'Coordenação Fund 1', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 12, isoY: 0, isoWidth: 3, isoHeight: 3 },
   { code: 'd.t.5', name: 'Sala d.t.5 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 25, isComputerLab: false, isoX: 0, isoY: 3, isoWidth: 3, isoHeight: 3 },
   { code: 'd.t.6', name: 'Sala d.t.6 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 25, isComputerLab: false, isoX: 3, isoY: 3, isoWidth: 3, isoHeight: 3 },
   { code: 'd.t.7', name: 'Sala d.t.7 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 25, isComputerLab: false, isoX: 6, isoY: 3, isoWidth: 3, isoHeight: 3 },
   { code: 'd.t.8', name: 'Sala d.t.8 (Objetivo)', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 25, isComputerLab: false, isoX: 9, isoY: 3, isoWidth: 3, isoHeight: 3 },
+  { code: 'COZINHA-F1', name: 'Cozinha do Fund 1', block: 'Fund 1 / Infantil', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 40, isComputerLab: false, isoX: 12, isoY: 3, isoWidth: 3, isoHeight: 3 },
 
   // Prédio C (Térreo — ilha separada do Anexo Fund 1 / Infantil)
   { code: 'Ateliê', name: 'Ateliê de Moda', block: 'Prédio C', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 21, isComputerLab: false, isoX: 0, isoY: 10, isoWidth: 4, isoHeight: 3 },
 
-  // Auditório Principal (Térreo — 166 cadeiras, Projetor, 4 microfones, 2 notebooks)
-  { code: 'AUDITÓRIO', name: 'Auditório Térreo (Projetor · 4 Microfones · 2 Notebooks)', block: 'Auditório', floorNumber: 0, type: RoomType.AUDITORIUM, equipment: RoomEquipment.PROJECTOR, capacity: 166, isComputerLab: false, isoX: 7, isoY: 10, isoWidth: 6, isoHeight: 4 },
+  // Auditório Principal & Pátio Central (Térreo)
+  { code: 'AUDITÓRIO', name: 'Auditório Térreo (Projetor · 4 Microfones · 2 Notebooks)', block: 'Auditório', floorNumber: 0, type: RoomType.AUDITORIUM, equipment: RoomEquipment.PROJECTOR, capacity: 166, isComputerLab: false, isoX: 7, isoY: 12, isoWidth: 6, isoHeight: 4 },
+  { code: 'LANCHONETE', name: 'Lanchonete (Pátio Central)', block: 'Pátio Central', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 50, isComputerLab: false, isoX: 14, isoY: 13, isoWidth: 4, isoHeight: 3 },
 
   // Prédio P (Térreo — Ilha separada de Estúdios)
-  { code: 'VÍDEO', name: 'Estúdio de Vídeo', block: 'Prédio P', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 30, isComputerLab: false, isoX: 0, isoY: 16, isoWidth: 4, isoHeight: 3 },
-  { code: 'ÁUDIO', name: 'Estúdio de Áudio', block: 'Prédio P', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 28, isComputerLab: false, isoX: 4, isoY: 16, isoWidth: 4, isoHeight: 3 },
+  { code: 'VÍDEO', name: 'Estúdio de Vídeo', block: 'Prédio P', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 30, isComputerLab: false, isoX: 0, isoY: 18, isoWidth: 4, isoHeight: 3 },
+  { code: 'ÁUDIO', name: 'Estúdio de Áudio', block: 'Prédio P', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 28, isComputerLab: false, isoX: 4, isoY: 18, isoWidth: 4, isoHeight: 3 },
+
+  // Hall de Entrada / Frente (Rua Penha e Rua Arthur Gomes)
+  { code: 'SEC-PROF', name: 'Secretaria dos Professores (Athon/Anhembi)', block: 'Hall de Entrada', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 10, isComputerLab: false, isoX: 11, isoY: 21, isoWidth: 3, isoHeight: 3 },
+  { code: 'MKT-ATHON', name: 'Marketing Athon', block: 'Hall de Entrada', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 10, isComputerLab: false, isoX: 14, isoY: 21, isoWidth: 3, isoHeight: 3 },
+  { code: 'CAA', name: 'CAA (Central de Atendimento ao Aluno)', block: 'Hall de Entrada', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 18, isComputerLab: false, isoX: 17, isoY: 21, isoWidth: 3, isoHeight: 3 },
+  { code: 'MKT-OBJ', name: 'Marketing Objetivo', block: 'Hall de Entrada', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 10, isComputerLab: false, isoX: 20, isoY: 21, isoWidth: 3, isoHeight: 3 },
+  { code: 'ATEND-OBJ', name: 'Atendimento Objetivo (Rua Arthur Gomes)', block: 'Hall de Entrada', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 14, isComputerLab: false, isoX: 24, isoY: 21, isoWidth: 3, isoHeight: 3 },
 
   // Prédio E · Térreo (Ilha própria de Laboratórios & Lab. Cobra)
-  { code: 'Maquetaria', name: 'Lab. Maquetaria', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 40, isComputerLab: false, isoX: 15, isoY: 2, isoWidth: 3, isoHeight: 3 },
-  { code: 'Química', name: 'Lab. Química', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 74, isComputerLab: false, isoX: 18, isoY: 2, isoWidth: 3, isoHeight: 3 },
-  { code: 'Hidráulica', name: 'Lab. Hidráulica', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 61, isComputerLab: false, isoX: 21, isoY: 2, isoWidth: 3, isoHeight: 3 },
-  { code: 'Cobra', name: 'Lab. Cobra', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.COMPUTER_LAB, equipment: RoomEquipment.PROJECTOR, capacity: 16, isComputerLab: true, isoX: 24, isoY: 2, isoWidth: 3, isoHeight: 3 },
+  { code: 'Maquetaria', name: 'Lab. Maquetaria', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 40, isComputerLab: false, isoX: 17, isoY: 2, isoWidth: 3, isoHeight: 3 },
+  { code: 'Química', name: 'Lab. Química', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 74, isComputerLab: false, isoX: 20, isoY: 2, isoWidth: 3, isoHeight: 3 },
+  { code: 'Hidráulica', name: 'Lab. Hidráulica', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 61, isComputerLab: false, isoX: 23, isoY: 2, isoWidth: 3, isoHeight: 3 },
+  { code: 'Cobra', name: 'Lab. Cobra', block: 'Prédio E · Térreo', floorNumber: 0, type: RoomType.COMPUTER_LAB, equipment: RoomEquipment.PROJECTOR, capacity: 16, isComputerLab: true, isoX: 26, isoY: 2, isoWidth: 3, isoHeight: 3 },
 
   // Prédio F (Térreo — Ilha separada de Engenharias)
-  { code: 'Mecânica', name: 'Lab. Mecânica', block: 'Prédio F', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 19, isComputerLab: false, isoX: 15, isoY: 10, isoWidth: 4, isoHeight: 3 },
-  { code: 'Civil', name: 'Lab. Civil', block: 'Prédio F', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 24, isComputerLab: false, isoX: 19, isoY: 10, isoWidth: 4, isoHeight: 3 },
-  { code: 'Arquitetura', name: 'Lab. Arquitetura', block: 'Prédio F', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 30, isComputerLab: false, isoX: 23, isoY: 10, isoWidth: 4, isoHeight: 3 },
-
-  // Ilha Provisória: SETORES A DEFINIR (13 setores agrupados para posicionamento futuro)
-  { code: 'CAA', name: 'CAA', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 18, isComputerLab: false, isoX: 13, isoY: 19, isoWidth: 3, isoHeight: 3 },
-  { code: 'ATEND-OBJ', name: 'Atendimento Obj', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 14, isComputerLab: false, isoX: 16, isoY: 19, isoWidth: 3, isoHeight: 3 },
-  { code: 'MKT', name: 'Marketing (Obj/Athon)', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 12, isComputerLab: false, isoX: 19, isoY: 19, isoWidth: 3, isoHeight: 3 },
-  { code: 'DP', name: 'DP', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 10, isComputerLab: false, isoX: 22, isoY: 19, isoWidth: 3, isoHeight: 3 },
-  { code: 'COMPRAS', name: 'Compras', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 25, isoY: 19, isoWidth: 3, isoHeight: 3 },
-  { code: 'TI-INFRA', name: 'TI Infra', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 10, isComputerLab: false, isoX: 28, isoY: 19, isoWidth: 3, isoHeight: 3 },
-  { code: 'CANTINA', name: 'Cantina', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 60, isComputerLab: false, isoX: 31, isoY: 19, isoWidth: 3, isoHeight: 3 },
-
-  { code: 'LANCHONETE', name: 'Lanchonete', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 40, isComputerLab: false, isoX: 13, isoY: 22, isoWidth: 3, isoHeight: 3 },
-  { code: 'SALA-PROF', name: 'Sala Professores', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 30, isComputerLab: false, isoX: 16, isoY: 22, isoWidth: 3, isoHeight: 3 },
-  { code: 'SEC-PROF', name: 'Sec. Professores', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 10, isComputerLab: false, isoX: 19, isoY: 22, isoWidth: 3, isoHeight: 3 },
-  { code: 'COORD-F1', name: 'Coord. Fund 1', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 22, isoY: 22, isoWidth: 3, isoHeight: 3 },
-  { code: 'COORD-F2', name: 'Coord. Fund 2', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 25, isoY: 22, isoWidth: 3, isoHeight: 3 },
-  { code: 'COORD-MED', name: 'Coord. Médio', block: 'SETORES A DEFINIR', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 28, isoY: 22, isoWidth: 3, isoHeight: 3 },
+  { code: 'Mecânica', name: 'Lab. Mecânica', block: 'Prédio F', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 19, isComputerLab: false, isoX: 17, isoY: 10, isoWidth: 4, isoHeight: 3 },
+  { code: 'Civil', name: 'Lab. Civil', block: 'Prédio F', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 24, isComputerLab: false, isoX: 21, isoY: 10, isoWidth: 4, isoHeight: 3 },
+  { code: 'Arquitetura', name: 'Lab. Arquitetura', block: 'Prédio F', floorNumber: 0, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 30, isComputerLab: false, isoX: 25, isoY: 10, isoWidth: 4, isoHeight: 3 },
 
   // =========================================================================
   // 1º ANDAR (level: 1) — 22 salas
@@ -151,18 +146,21 @@ const ROOMS_SEED: RoomSeedInput[] = [
   { code: 'A1.11', name: 'Sala A1.11', block: 'Prédio A', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.PROJECTOR, capacity: 36, isComputerLab: false, isoX: 3, isoY: 4, isoWidth: 3, isoHeight: 3 },
   { code: 'A1.12', name: 'Sala A1.12', block: 'Prédio A', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.PROJECTOR, capacity: 33, isComputerLab: false, isoX: 6, isoY: 4, isoWidth: 3, isoHeight: 3 },
   { code: 'A1.13', name: 'Sala A1.13', block: 'Prédio A', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.PROJECTOR, capacity: 36, isComputerLab: false, isoX: 9, isoY: 4, isoWidth: 3, isoHeight: 3 },
+  { code: 'COORD-F2', name: 'Coordenação Fund 2', block: 'Prédio A', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 12, isoY: 4, isoWidth: 3, isoHeight: 3 },
+  { code: 'SALA-PROF', name: 'Sala dos Professores', block: 'Prédio A', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 30, isComputerLab: false, isoX: 0, isoY: 8, isoWidth: 3, isoHeight: 3 },
+  { code: 'DIRETORIA-SEC', name: 'Sala da Diretoria e Secretaria', block: 'Prédio A', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 12, isComputerLab: false, isoX: 3, isoY: 8, isoWidth: 3, isoHeight: 3 },
 
   // Prédio B (Ilha independente — Auditório)
-  { code: 'B1.1', name: 'Auditório B1.1', block: 'Prédio B', floorNumber: 1, type: RoomType.AUDITORIUM, equipment: RoomEquipment.PROJECTOR, capacity: 122, isComputerLab: false, isoX: 0, isoY: 10, isoWidth: 5, isoHeight: 4 },
+  { code: 'B1.1', name: 'Auditório B1.1', block: 'Prédio B', floorNumber: 1, type: RoomType.AUDITORIUM, equipment: RoomEquipment.PROJECTOR, capacity: 122, isComputerLab: false, isoX: 0, isoY: 15, isoWidth: 5, isoHeight: 4 },
 
   // Prédio C (Ilha independente — afastamento >= 4 tiles de Prédio A e Prédio B)
-  { code: 'C1.1', name: 'Sala C1.1', block: 'Prédio C', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 36, isComputerLab: false, isoX: 9, isoY: 11, isoWidth: 4, isoHeight: 3 },
+  { code: 'C1.1', name: 'Sala C1.1', block: 'Prédio C', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 36, isComputerLab: false, isoX: 9, isoY: 16, isoWidth: 4, isoHeight: 3 },
 
   // Prédio P (Ilha separada)
-  { code: 'FOTO', name: 'Estúdio de Foto', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 36, isComputerLab: false, isoX: 0, isoY: 18, isoWidth: 3, isoHeight: 3 },
-  { code: 'P1.2', name: 'Sala P1.2', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 38, isComputerLab: false, isoX: 3, isoY: 18, isoWidth: 3, isoHeight: 3 },
-  { code: 'P1.3', name: 'Sala P1.3', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 27, isComputerLab: false, isoX: 6, isoY: 18, isoWidth: 3, isoHeight: 3 },
-  { code: 'P1.4', name: 'Sala P1.4', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 38, isComputerLab: false, isoX: 9, isoY: 18, isoWidth: 3, isoHeight: 3 },
+  { code: 'FOTO', name: 'Estúdio de Foto', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 36, isComputerLab: false, isoX: 0, isoY: 22, isoWidth: 3, isoHeight: 3 },
+  { code: 'P1.2', name: 'Sala P1.2', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 38, isComputerLab: false, isoX: 3, isoY: 22, isoWidth: 3, isoHeight: 3 },
+  { code: 'P1.3', name: 'Sala P1.3', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 27, isComputerLab: false, isoX: 6, isoY: 22, isoWidth: 3, isoHeight: 3 },
+  { code: 'P1.4', name: 'Sala P1.4', block: 'Prédio P', floorNumber: 1, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 38, isComputerLab: false, isoX: 9, isoY: 22, isoWidth: 3, isoHeight: 3 },
 
   // Prédio E · Apoio TI (Ilha separada)
   { code: 'APOIO', name: 'Apoio (Base TI)', block: 'Prédio E · Apoio TI', floorNumber: 1, type: RoomType.TI_BASE, equipment: RoomEquipment.TV, capacity: 8, isComputerLab: false, isoX: 18, isoY: 2, isoWidth: 4, isoHeight: 3 },
@@ -189,6 +187,7 @@ const ROOMS_SEED: RoomSeedInput[] = [
   { code: 'A2.12', name: 'Sala A2.12', block: 'Prédio A', floorNumber: 2, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 42, isComputerLab: false, isoX: 6, isoY: 4, isoWidth: 3, isoHeight: 3 },
   { code: 'A2.13', name: 'Sala A2.13', block: 'Prédio A', floorNumber: 2, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 42, isComputerLab: false, isoX: 9, isoY: 4, isoWidth: 3, isoHeight: 3 },
   { code: 'A2.14', name: 'Sala A2.14', block: 'Prédio A', floorNumber: 2, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 52, isComputerLab: false, isoX: 12, isoY: 4, isoWidth: 3, isoHeight: 3 },
+  { code: 'COORD-MED', name: 'Coordenação Médio', block: 'Prédio A', floorNumber: 2, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 15, isoY: 4, isoWidth: 3, isoHeight: 3 },
 
   // Prédio C (Ilha independente — afastamento de 5 tiles em relação ao Prédio A)
   { code: 'C2.1', name: 'Sala C2.1', block: 'Prédio C', floorNumber: 2, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 36, isComputerLab: false, isoX: 0, isoY: 12, isoWidth: 3, isoHeight: 3 },
@@ -241,6 +240,11 @@ const ROOMS_SEED: RoomSeedInput[] = [
   { code: 'E3.4', name: 'Sala E3.4', block: 'Prédio E', floorNumber: 3, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 87, isComputerLab: false, isoX: 19, isoY: 7, isoWidth: 3, isoHeight: 3 },
   { code: 'E3.5', name: 'Sala E3.5', block: 'Prédio E', floorNumber: 3, type: RoomType.CLASSROOM, equipment: RoomEquipment.PROJECTOR, capacity: 63, isComputerLab: false, isoX: 22, isoY: 7, isoWidth: 3, isoHeight: 3 },
   { code: 'E3.6', name: 'Sala E3.6', block: 'Prédio E', floorNumber: 3, type: RoomType.CLASSROOM, equipment: RoomEquipment.PROJECTOR, capacity: 63, isComputerLab: false, isoX: 25, isoY: 7, isoWidth: 3, isoHeight: 3 },
+
+  // Prédio C · 3º Andar (Ilha independente — DP, Compras e TI Infra)
+  { code: 'DP', name: 'DP (Departamento Pessoal)', block: 'Prédio C', floorNumber: 3, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 10, isComputerLab: false, isoX: 0, isoY: 17, isoWidth: 3, isoHeight: 3 },
+  { code: 'COMPRAS', name: 'Compras', block: 'Prédio C', floorNumber: 3, type: RoomType.CLASSROOM, equipment: RoomEquipment.WHITEBOARD, capacity: 8, isComputerLab: false, isoX: 3, isoY: 17, isoWidth: 3, isoHeight: 3 },
+  { code: 'TI-INFRA', name: 'TI Infra / Corporativa', block: 'Prédio C', floorNumber: 3, type: RoomType.CLASSROOM, equipment: RoomEquipment.TV, capacity: 10, isComputerLab: false, isoX: 6, isoY: 17, isoWidth: 4, isoHeight: 3 },
 ];
 
 /**
@@ -399,9 +403,13 @@ async function main() {
       avatarConfig: {
         skinTone: '#E5A97C',
         shirtColor: '#2563EB',
-        hairStyle: 'short',
-        hairColor: '#1C1917',
+        hairStyle: 'SHORT',
+        hairColor: '#141416',
+        capColor: '#2563EB',
         glasses: true,
+        accessory: 'GLASSES',
+        facialHair: 'STUBBLE',
+        handItem: 'TABLET',
       },
       status: TechnicianStatus.AVAILABLE,
       statusText: 'Na base acompanhando chamados',
@@ -416,9 +424,13 @@ async function main() {
       avatarConfig: {
         skinTone: '#C98758',
         shirtColor: '#10B981',
-        hairStyle: 'cap',
-        hairColor: '#1E293B',
+        hairStyle: 'CAP',
+        hairColor: '#141416',
+        capColor: '#1E293B',
         glasses: false,
+        accessory: 'HEADSET',
+        facialHair: 'GOATEE',
+        handItem: 'LAPTOP',
       },
       status: TechnicianStatus.IN_TICKET,
       statusText: 'Ligando 20 PCs e abrindo VS Code',
@@ -433,9 +445,13 @@ async function main() {
       avatarConfig: {
         skinTone: '#F6D1B1',
         shirtColor: '#9F1239',
-        hairStyle: 'ponytail',
+        hairStyle: 'PONYTAIL',
         hairColor: '#4A2C1A',
+        capColor: '#9F1239',
         glasses: true,
+        accessory: 'GLASSES',
+        facialHair: 'NONE',
+        handItem: 'COFFEE',
       },
       status: TechnicianStatus.ROUTINE,
       statusText: 'Testando microfone e projetor',
@@ -450,9 +466,13 @@ async function main() {
       avatarConfig: {
         skinTone: '#9B603B',
         shirtColor: '#475569',
-        hairStyle: 'curly',
-        hairColor: '#1C1917',
+        hairStyle: 'CURLY',
+        hairColor: '#141416',
+        capColor: '#475569',
         glasses: false,
+        accessory: 'NONE',
+        facialHair: 'FULL_BEARD',
+        handItem: 'CABLE',
       },
       status: TechnicianStatus.WORKBENCH,
       statusText: 'Formatando notebook de docente',
@@ -527,7 +547,110 @@ async function main() {
     console.log(`ℹ️ Mural já possui ${existingHandoffs} card(s) de Passagem de Turno — mantidos.`);
   }
 
-  // 5. Grade semanal real do coordenador (MAPA_SALAS_Noite_26_2_AMS_V13.pdf)
+  // 5. Base de Conhecimento inicial (cria apenas se estiver vazia, preservando edições da equipe)
+  const existingKnowledge = await prisma.knowledgeEntry.count();
+  if (existingKnowledge === 0) {
+    const muriloId = userByUsername.get('murilo')!;
+    const lucasId = userByUsername.get('lucas')!;
+    const rafaelaId = userByUsername.get('rafaela')!;
+    const jobsId = roomByCode.get('Jobs') ?? null;
+    const auditorioId = roomByCode.get('AUDITÓRIO') ?? null;
+    const apoioId = roomByCode.get('APOIO') ?? null;
+
+    await prisma.knowledgeEntry.createMany({
+      data: [
+        {
+          title: 'Formatação Padrão — Laboratórios de Informática',
+          category: KnowledgeCategory.FORMATTING,
+          problemSummary:
+            'Procedimento oficial para restaurar imagem, domínio e softwares pedagógicos (VS Code, KODU, pacote Office) nas estações dos laboratórios.',
+          steps: [
+            'Conectar o pendrive de imagem PXE/Clonezilla na porta USB traseira e pressionar F12 no boot.',
+            'Selecionar a imagem "LAB-ATHON-WIN11-2026" e aguardar a clonagem completa do SSD.',
+            'Ingressar a máquina no domínio local com o padrão de hostname do laboratório (ex.: JOBS-PC01).',
+            'Validar abertura de VS Code, KODU Game Lab, Chrome e licença do Office com conta aluno.',
+            'Ativar o DeepFreeze / restauração automática e reiniciar para confirmar estado congelado.',
+          ] as unknown as Prisma.InputJsonValue,
+          tags: ['formatacao', 'lab', 'imagem', 'kodu', 'vscode', 'deepfreeze'] as unknown as Prisma.InputJsonValue,
+          roomId: jobsId,
+          createdById: muriloId,
+          updatedById: muriloId,
+        },
+        {
+          title: 'Formatação Padrão — PCs de Sala de Aula',
+          category: KnowledgeCategory.FORMATTING,
+          problemSummary:
+            'Checklist rápido para formatar e preparar notebooks/desktops docentes das salas de aula com drivers HDMI, áudio e atalhos de lousa/projetor.',
+          steps: [
+            'Realizar backup da pasta Documentos/Área de Trabalho se houver solicitação docente.',
+            'Aplicar imagem limpa "SALA-DOCENTE-WIN11" e instalar drivers oficiais de vídeo/áudio HDMI.',
+            'Configurar projeção padrão como "Duplicar tela" (Win + P) e saída de áudio HDMI/P2.',
+            'Testar abertura de PowerPoint, PDF, navegador e portal do professor sem bloqueios.',
+            'Etiquetar patrimônio atualizado e registrar no controle da bancada.',
+          ] as unknown as Prisma.InputJsonValue,
+          tags: ['formatacao', 'sala', 'docente', 'hdmi', 'drivers', 'office'] as unknown as Prisma.InputJsonValue,
+          roomId: null,
+          createdById: lucasId,
+          updatedById: lucasId,
+        },
+        {
+          title: 'Checklist de Áudio e Microfones — Auditório',
+          category: KnowledgeCategory.ROOM_SETUP,
+          problemSummary:
+            'Preparação completa antes de palestras e eventos no Auditório Térreo (projetor, 4 microfones sem fio e 2 notebooks na mesa técnica).',
+          steps: [
+            'Ligar o rack de som na sequência correta: mesa de som primeiro, amplificadores por último.',
+            'Inserir pilhas alcalinas novas nos 4 microfones sem fio e testar ganho sem microfonia no palco.',
+            'Conectar os 2 notebooks na chaveadora HDMI da mesa técnica e validar imagem no projetor principal.',
+            'Testar reprodução de vídeo com áudio (YouTube/MP4) saindo nas caixas PA esquerda e direita.',
+            'Deixar 1 cabo HDMI reserva e passador de slides carregado sobre o púlpito.',
+          ] as unknown as Prisma.InputJsonValue,
+          tags: ['auditorio', 'audio', 'microfone', 'projetor', 'palestra', 'notebook'] as unknown as Prisma.InputJsonValue,
+          roomId: auditorioId,
+          createdById: rafaelaId,
+          updatedById: rafaelaId,
+        },
+        {
+          title: 'Projetor / HDMI sem sinal na sala',
+          category: KnowledgeCategory.TROUBLESHOOTING,
+          problemSummary:
+            'Tela azul ou mensagem "Sem sinal" na TV/projetor ao conectar o notebook do professor via cabo HDMI.',
+          steps: [
+            'Conferir se a entrada Source/Input da TV ou projetor está selecionada na porta HDMI correta (HDMI 1 / HDMI 2).',
+            'Pressionar Win + P no notebook e alternar para "Duplicar" ou "Estender".',
+            'Testar com o cabo HDMI reserva direto na TV para isolar defeito no extensor da canaleta.',
+            'Se o notebook usar adaptador USB-C/HDMI, reiniciar o driver de vídeo com Win + Ctrl + Shift + B.',
+            'Caso o extensor da canaleta falhe, abrir card de Passagem de Turno na sala para troca programada.',
+          ] as unknown as Prisma.InputJsonValue,
+          tags: ['projetor', 'hdmi', 'sem sinal', 'tv', 'cabo', 'adaptador'] as unknown as Prisma.InputJsonValue,
+          roomId: null,
+          createdById: muriloId,
+          updatedById: muriloId,
+        },
+        {
+          title: 'Ponto de Rede Ethernet sem IP / Sem Internet',
+          category: KnowledgeCategory.NETWORK_INFRA,
+          problemSummary:
+            'Estação de laboratório ou sala sem acesso à rede cabeada ou exibindo IP 169.254.x.x (APIPA).',
+          steps: [
+            'Verificar LED de link na placa de rede da máquina e testar outro patch cord conhecido.',
+            'Executar "ipconfig /release && ipconfig /renew" no Prompt de Comando.',
+            'Confirmar a etiqueta do ponto na parede e checar o LED da porta correspondente no switch do rack.',
+            'Se a porta estiver desligada ou em VLAN incorreta, acionar a TI Infra informando o número do ponto.',
+          ] as unknown as Prisma.InputJsonValue,
+          tags: ['rede', 'internet', 'ethernet', 'ip', 'switch', 'infra'] as unknown as Prisma.InputJsonValue,
+          roomId: apoioId,
+          createdById: muriloId,
+          updatedById: muriloId,
+        },
+      ],
+    });
+    console.log('✅ 5 guias iniciais da Base de Conhecimento criados.');
+  } else {
+    console.log(`ℹ️ Base de Conhecimento já possui ${existingKnowledge} guia(s) — mantidos.`);
+  }
+
+  // 6. Grade semanal real do coordenador (MAPA_SALAS_Noite_26_2_AMS_V13.pdf)
   const occupancyResult = await importOccupancyForDate(prisma);
   console.log(
     `✅ Ocupação Noturna (${occupancyResult.weekday} · ${occupancyResult.dateKey}): ${occupancyResult.importedCount} aula(s) importada(s), ${occupancyResult.tiPrepCount} com preparo TI, ${occupancyResult.overCapacityCount} com alerta de lotação.`,

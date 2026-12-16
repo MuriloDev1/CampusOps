@@ -18,6 +18,7 @@ const listSchedulesQuerySchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de data deve ser YYYY-MM-DD')
     .optional(),
+  day: z.enum(['today', 'tomorrow']).optional(),
   floorNumber: z.coerce.number().int().min(0).optional(),
   floorId: z.string().min(1).optional(),
   roomId: z.string().min(1).optional(),
@@ -52,7 +53,16 @@ export function registerScheduleRoutes(
 ): void {
   app.get('/api/schedules', async (request): Promise<ScheduleEventDTO[]> => {
     const query = listSchedulesQuerySchema.parse(request.query);
-    const { startOfDay, endOfDay } = getDayBounds(query.date);
+    let resolvedDate = query.date;
+    if (!resolvedDate && query.day === 'tomorrow') {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const y = tomorrow.getFullYear();
+      const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
+      const d = String(tomorrow.getDate()).padStart(2, '0');
+      resolvedDate = `${y}-${m}-${d}`;
+    }
+    const { startOfDay, endOfDay } = getDayBounds(resolvedDate);
 
     const where: Prisma.ScheduleEventWhereInput = {
       startsAt: { lte: endOfDay },

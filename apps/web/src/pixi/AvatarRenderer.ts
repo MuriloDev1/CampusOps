@@ -1,7 +1,10 @@
 import { Container, Graphics, Sprite, Texture, TextureStyle } from 'pixi.js';
 import {
-  buildDefaultAvatarConfig,
+  normalizeAvatarConfig,
+  type AvatarAccessory,
   type AvatarConfig,
+  type AvatarHandItem,
+  type FacialHairStyle,
   type HairStyle,
   type RoomDTO,
   type UserSummaryDTO,
@@ -29,8 +32,12 @@ const baseCanvasCache = new Map<string, HTMLCanvasElement>();
 const baseTextureCache = new Map<string, Texture>();
 const hairCanvasCache = new Map<string, HTMLCanvasElement>();
 const hairTextureCache = new Map<string, Texture>();
-const glassesCanvasCache = new Map<string, HTMLCanvasElement>();
-const glassesTextureCache = new Map<string, Texture>();
+const facialHairCanvasCache = new Map<string, HTMLCanvasElement>();
+const facialHairTextureCache = new Map<string, Texture>();
+const accessoryCanvasCache = new Map<string, HTMLCanvasElement>();
+const accessoryTextureCache = new Map<string, Texture>();
+const handItemCanvasCache = new Map<string, HTMLCanvasElement>();
+const handItemTextureCache = new Map<string, Texture>();
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -111,22 +118,22 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 }
 
 /**
- * Sombreamento fiel à swatch: ajusta apenas a luminosidade em HSL, preservando matiz e saturação.
- * (A versão anterior misturava com branco e deixava o cabelo preto cinza/desbotado.)
- * factor > 1 = realce sutil (menor em cores escuras); factor < 1 = sombra relativa.
+ * Sombreamento fiel à swatch em 3 tons (luz, base, sombra) preservando matiz e saturação.
  */
-function shadeHex(hex: string, factor: number): string {
+function shadeHex(hex: string, factor: number, alpha = 1): string {
   const [r, g, b] = hexToRgb(hex);
   const [h, s, l] = rgbToHsl(r, g, b);
   let nextL: number;
   if (factor >= 1) {
-    // Cores muito escuras recebem realce mínimo para continuarem lendo como "preto"
-    const lift = (factor - 1) * (l < 0.2 ? 0.22 : 0.45);
+    const lift = (factor - 1) * (l < 0.16 ? 0.24 : 0.42);
     nextL = Math.min(0.95, l + lift);
   } else {
-    nextL = Math.max(0, l * factor);
+    nextL = Math.max(0.03, l * factor);
   }
   const [nr, ng, nb] = hslToRgb(h, s, nextL);
+  if (alpha < 1) {
+    return `rgba(${nr}, ${ng}, ${nb}, ${alpha})`;
+  }
   return `rgb(${nr}, ${ng}, ${nb})`;
 }
 
@@ -157,6 +164,15 @@ function isBackFacing(direction: SpriteDirection): boolean {
 
 function isSideProfile(direction: SpriteDirection): boolean {
   return direction === 'east' || direction === 'west';
+}
+
+function getDirKey(direction: SpriteDirection): string {
+  const mirror = isWestMirrored(direction);
+  const back = isBackFacing(direction);
+  const front = direction === 'south';
+  const side = isSideProfile(direction);
+  const exactNorth = direction === 'north';
+  return `${mirror ? 'W' : 'E'}|${exactNorth ? 'N' : back ? 'B' : front ? 'F' : side ? 'P' : 'D'}`;
 }
 
 /**
@@ -191,42 +207,42 @@ function drawPixelMatrix(
 }
 
 /**
- * Define exatamente a região do cabelo original em cada uma das 8 direções do sprite PixelLab,
- * permitindo substituir completamente o cabelo preto original sem deixar bordas vazando.
+ * Define a região do cabelo original em cada uma das 8 direções do sprite PixelLab,
+ * permitindo substituir completamente o cabelo preto original sem deixar resíduo.
  */
 function isInOriginalHairZone(direction: SpriteDirection, x: number, y: number): boolean {
   if (direction === 'south-east') {
     return (
-      (y >= 0 && y <= 7 && x >= 21 && x <= 42) ||
-      (y >= 8 && y <= 12 && x >= 21 && x <= 29)
+      (y >= 0 && y <= 8 && x >= 20 && x <= 43) ||
+      (y >= 9 && y <= 14 && x >= 20 && x <= 29)
     );
   }
   if (direction === 'south-west') {
     return (
-      (y >= 0 && y <= 7 && x >= 21 && x <= 42) ||
-      (y >= 8 && y <= 12 && x >= 34 && x <= 42)
+      (y >= 0 && y <= 8 && x >= 20 && x <= 43) ||
+      (y >= 9 && y <= 14 && x >= 34 && x <= 43)
     );
   }
   if (direction === 'south') {
     return (
-      (y >= 0 && y <= 7 && x >= 20 && x <= 43) ||
-      (y >= 8 && y <= 10 && ((x >= 21 && x <= 25) || (x >= 38 && x <= 42)))
+      (y >= 0 && y <= 8 && x >= 19 && x <= 44) ||
+      (y >= 9 && y <= 12 && ((x >= 20 && x <= 25) || (x >= 38 && x <= 43)))
     );
   }
   if (direction === 'east') {
     return (
-      (y >= 1 && y <= 7 && x >= 20 && x <= 41) ||
-      (y >= 8 && y <= 16 && x >= 20 && x <= 32)
+      (y >= 0 && y <= 8 && x >= 19 && x <= 42) ||
+      (y >= 9 && y <= 17 && x >= 19 && x <= 32)
     );
   }
   if (direction === 'west') {
     return (
-      (y >= 1 && y <= 7 && x >= 22 && x <= 43) ||
-      (y >= 8 && y <= 16 && x >= 31 && x <= 43)
+      (y >= 0 && y <= 8 && x >= 21 && x <= 44) ||
+      (y >= 9 && y <= 17 && x >= 31 && x <= 44)
     );
   }
   // north, north-east, north-west: toda a nuca/topo da cabeça
-  return y >= 0 && y <= 17 && x >= 20 && x <= 43;
+  return y >= 0 && y <= 18 && x >= 19 && x <= 44;
 }
 
 function isOuterSilhouettePixel(
@@ -237,7 +253,7 @@ function isOuterSilhouettePixel(
   g: number,
   b: number,
 ): boolean {
-  if (r >= 52 || g >= 52 || b >= 52) return false;
+  if (r >= 56 || g >= 56 || b >= 56) return false;
   const neighbors: ReadonlyArray<[number, number]> = [
     [x - 1, y],
     [x + 1, y],
@@ -261,9 +277,11 @@ function isOuterSilhouettePixel(
 function getRecoloredBaseCanvas(
   baseImages: BaseSpriteImageMap,
   direction: SpriteDirection,
-  config: AvatarConfig,
+  rawConfig: AvatarConfig,
 ): HTMLCanvasElement {
-  const cacheKey = `${direction}|${config.skinTone}|${config.shirtColor}|${config.hairStyle}|${config.hairColor}`;
+  const config = normalizeAvatarConfig(rawConfig, rawConfig.shirtColor);
+  const isBaldHead = config.hairStyle === 'BALD';
+  const cacheKey = `${direction}|${config.skinTone}|${config.shirtColor}|${config.hairStyle}|${config.hairColor}|${config.capColor ?? ''}|${config.handItem ?? 'TABLET'}`;
   const cached = baseCanvasCache.get(cacheKey);
   if (cached) return cached;
 
@@ -279,7 +297,8 @@ function getRecoloredBaseCanvas(
 
   const [targetSkinR, targetSkinG, targetSkinB] = hexToRgb(config.skinTone);
   const [targetShirtR, targetShirtG, targetShirtB] = hexToRgb(config.shirtColor);
-  const [targetHairR, targetHairG, targetHairB] = hexToRgb(config.hairColor);
+  const baseHeadColor = config.hairStyle === 'CAP' ? (config.capColor ?? config.hairColor) : config.hairColor;
+  const [targetHairR, targetHairG, targetHairB] = hexToRgb(baseHeadColor);
 
   const refSkinLum = 165;
   const refShirtLum = 96;
@@ -297,21 +316,23 @@ function getRecoloredBaseCanvas(
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const inHairZone = isInOriginalHairZone(direction, x, y);
       const outerOutline = isOuterSilhouettePixel(snapshot, x, y, r, g, b);
-      // Pele real do rosto/orelha começa a partir de y >= 7 (evita confundir brilho castanho do cabelo em y=2..6)
       const isSkinPixel =
         y >= 7 && r > 120 && r > g + 10 && g > b + 6 && r - b > 26;
 
-      // 1. Região do cabelo original: cobre completamente o preto original
+      // 1. Região do cabelo original
       if (inHairZone && !isSkinPixel) {
-        if (config.hairStyle === 'bald') {
-          // Remove o topete alto (y=0..1) e preenche a calota craniana limpa com skinTone
-          if (y <= 1) {
+        if (isBaldHead) {
+          // Remove completamente o topete original (y <= 3) para zero resíduo de cabelo
+          if (y <= 3) {
             data[idx + 3] = 0;
-          } else if (outerOutline) {
-            // Mantém o contorno escuro externo do crânio
-            continue;
+          } else if (outerOutline && y >= 7) {
+            // Mantém apenas o contorno lateral/nuca da cabeça
+            data[idx] = 28;
+            data[idx + 1] = 22;
+            data[idx + 2] = 19;
           } else {
-            const domeShade = y <= 5 ? 1.06 : y <= 10 ? 0.98 : 0.87;
+            // Preenchimento liso com tom de pele e sombreamento suave da testa/nuca
+            const domeShade = y <= 6 ? 1.07 : y <= 10 ? 0.99 : 0.89;
             data[idx] = clampByte(targetSkinR * domeShade);
             data[idx + 1] = clampByte(targetSkinG * domeShade);
             data[idx + 2] = clampByte(targetSkinB * domeShade);
@@ -319,10 +340,9 @@ function getRecoloredBaseCanvas(
           continue;
         }
 
-        // Para estilos com cabelo/boné, preserva apenas o contorno externo da silhueta
-        // e recolora todo o preenchimento interno para hairColor (zero vazamento de preto!)
+        // Para cortes com cabelo/boné: preserva outline externo e recolora 100% do preenchimento
         if (!outerOutline) {
-          const hairFactor = Math.max(0.62, Math.min(1.18, (lum + 22) / 86));
+          const hairFactor = Math.max(0.64, Math.min(1.16, (lum + 22) / 86));
           data[idx] = clampByte(targetHairR * hairFactor);
           data[idx + 1] = clampByte(targetHairG * hairFactor);
           data[idx + 2] = clampByte(targetHairB * hairFactor);
@@ -344,7 +364,7 @@ function getRecoloredBaseCanvas(
         continue;
       }
 
-      // 4. Camisa polo (preserva o notebook/tablet ciano sob o braço do sprite base)
+      // 4. Camisa polo (preserva o tablet ciano nativo sob o braço)
       const isTabletCyan = b > 175 && g > 145 && r < 130 && (x >= 38 || x <= 25) && y >= 31;
       const isShirtBlue = y >= 19 && y <= 41 && b > r + 18 && b > 68 && !isTabletCyan;
 
@@ -367,22 +387,23 @@ function getBaseSpriteTexture(
   direction: SpriteDirection,
   config: AvatarConfig,
 ): Texture {
-  const cacheKey = `${direction}|${config.skinTone}|${config.shirtColor}|${config.hairStyle}|${config.hairColor}`;
+  const norm = normalizeAvatarConfig(config, config.shirtColor);
+  const cacheKey = `${direction}|${norm.skinTone}|${norm.shirtColor}|${norm.hairStyle}|${norm.hairColor}|${norm.capColor ?? ''}|${norm.handItem ?? 'TABLET'}`;
   const cached = baseTextureCache.get(cacheKey);
   if (cached) return cached;
 
-  const canvas = getRecoloredBaseCanvas(baseImages, direction, config);
+  const canvas = getRecoloredBaseCanvas(baseImages, direction, norm);
   const texture = canvasToNearestTexture(canvas);
   baseTextureCache.set(cacheKey, texture);
   return texture;
 }
 
 // ============================================================================
-// CAMADA 2 — Cabelos, Boné e Calota Craniana ("Careca") Recalibrados (+2..3px)
+// CAMADA 2 — 11 Estilos de Cabelo / Boné / Careca em 3 tons + Outline Escuro
 // ============================================================================
 
-// Cabelo curto: desce até a testa (y=8) e cobre totalmente a costeleta lateral (y=12)
-const HAIR_SHORT_DIAG_MATRIX = [
+// 1. SHORT — Curto Clássico
+const HAIR_SHORT_DIAG = [
   '.....##########.....',
   '...##HHHHHHHHHH##...',
   '..#HHLLLLLHHHHHHH#..',
@@ -397,7 +418,7 @@ const HAIR_SHORT_DIAG_MATRIX = [
   '...###..............',
 ] as const;
 
-const HAIR_SHORT_FRONT_MATRIX = [
+const HAIR_SHORT_FRONT = [
   '.....############.....',
   '...##HHHHHHHHHHHH##...',
   '..#HHLLLLLHHHHHHHHH#..',
@@ -409,8 +430,299 @@ const HAIR_SHORT_FRONT_MATRIX = [
   '..##..............##..',
 ] as const;
 
-// Rabo de cavalo: coroa cheia descendo até y=9 + costeleta + rabo longo atrás
-const HAIR_PONYTAIL_DIAG_MATRIX = [
+const HAIR_SHORT_BACK = [
+  '.....############.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHHDDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHHHDDDDDDDDDDDDD#.',
+  '..#HHHDDDDDDDDDDDD#...',
+  '...#HHDDDDDDDDDD#.....',
+  '....############......',
+] as const;
+
+// 2. UNDERCUT — Topete estilizado + laterais baixas
+const HAIR_UNDERCUT_DIAG = [
+  '.......#########......',
+  '.....##HHLLLLLHH##....',
+  '....#HLLLLHHHHHHHD#...',
+  '...#HHLLHHHHHHHHHDD#..',
+  '..#HHHHHHHHHHHHHDDDD#.',
+  '.#DDHHHHHHHHHHHDDDDD#.',
+  '.#DDDHHHHHDDDDDDDDDD#.',
+  '.#DDD###DDDD########..',
+  '.#DD#.................',
+  '..##..................',
+] as const;
+
+const HAIR_UNDERCUT_FRONT = [
+  '......##########......',
+  '....##HHLLLLLLHH##....',
+  '...#HLLLHHHHHHHHHD#...',
+  '..#HHLLHHHHHHHHHHDD#..',
+  '.#DDHHHHHHHHHHHHDDDD#.',
+  '.#DDDHHHHHHHHHHDDDDD#.',
+  '.#DD#############DDD#.',
+  '..##.............###..',
+] as const;
+
+const HAIR_UNDERCUT_BACK = [
+  '......##########......',
+  '....##HHLLLLLLHH##....',
+  '...#HHLLHHHHHHHHHD#...',
+  '..#HHHHHHHHHHHHHHDD#..',
+  '.#DDHHHHHHHHHHHHDDDD#.',
+  '.#DDDDHHHHHHHHDDDDDD#.',
+  '.#DDDDDDDDDDDDDDDDDD#.',
+  '..#DDDDDDDDDDDDDDDD#..',
+  '...#DDDDDDDDDDDDDD#...',
+  '....##############....',
+] as const;
+
+// 3. SIDE_PART — Franja Lateral com risca definida
+const HAIR_SIDE_PART_DIAG = [
+  '.....###########....',
+  '...##HHH#LLLLLHH##..',
+  '..#HHH#LLHHHHHHHHH#.',
+  '.#HHHH#LHHHHHHHHHDD#',
+  '.#HHHHHHHHHHHHHHDDD#',
+  '.#HHHHHHHHHHHHDDDDD#',
+  '.#HHHHHHDDDDDDDDDDD#',
+  '.#HHHHDD###DDDDDDDD#',
+  '.#HHHHD#......#####.',
+  '.#HHHD#.............',
+  '..#HHD#.............',
+  '...###..............',
+] as const;
+
+const HAIR_SIDE_PART_FRONT = [
+  '.....############.....',
+  '...##HHHH#LLLLLHH##...',
+  '..#HHHH#LLHHHHHHHHH#..',
+  '.#HHHH#LHHHHHHHHHHDD#.',
+  '.#HHHHHHHHHHHHHHHDDD#.',
+  '.#HHHHHHHHHHHHHDDDDD#.',
+  '.#HHHHH####DDDDDDDDD#.',
+  '.#HHH##......###DDDD#.',
+  '..###............###..',
+] as const;
+
+// 4. CURLY — Cacheado texturizado
+const HAIR_CURLY_DIAG = [
+  '....####..#####.....',
+  '..##HLLH##HLLHH##...',
+  '.#HHLHHHHHHHHLHHH#..',
+  '#HHHHHLHHHHHHHHHDH#.',
+  '#HHLHHHHHLLHHHDDHH#.',
+  '#HHHHHHLHHHHDDDDDH#.',
+  '#HHHHDDDDHHDDDDDDH#.',
+  '.#HHH####DDDD####...',
+  '.#HHHD#..####.......',
+  '.#HHD#..............',
+  '..###...............',
+] as const;
+
+const HAIR_CURLY_FRONT = [
+  '....####..######....',
+  '..##HLLH##HLLHHH##..',
+  '.#HHLHHHHHHHHLHHHH#.',
+  '#HHHHHLHHHHHHHHHDDH#',
+  '#HHLHHHHHHHLHHHDDDD#',
+  '#HHHHDDDD####DDDDDD#',
+  '.#HHH####....###DD#.',
+  '..###...........##..',
+] as const;
+
+const HAIR_CURLY_BACK = [
+  '....####..######....',
+  '..##HLLH##HLLHHH##..',
+  '.#HHLHHHHHHHHLHHHH#.',
+  '#HHHHHLHHHHHHHHHDDH#',
+  '#HHLHHHHHHHLHHHDDDD#',
+  '#HHHHHHLHHHHHDDDDDD#',
+  '#HHHHDDDDHHDDDDDDDD#',
+  '.#HHHDDDDDDDDDDDDD#.',
+  '..#HHDDDDDDDDDDDD#..',
+  '...####..######.#...',
+] as const;
+
+// 5. AFRO — Black Power volumoso arredondado
+const HAIR_AFRO_DIAG = [
+  '......############......',
+  '....##HHLLLLLHHHHH##....',
+  '..##HHLHHHHHHHHHHHHH##..',
+  '.#HHLLHHHHHLHHHHHHHHDH#.',
+  '#HHHHHHLHHHHHHHHLHHHDDH#',
+  '#HHLHHHHHHHHHHHHHHDDDDH#',
+  '#HHHHHHLHHHHHHHLHDDDDDH#',
+  '#HHHLHHHHHHDDDDDDDDDDDH#',
+  '#HHHHHDDDDDDDDDDDDDDDD#.',
+  '#HHHHDD##########DDDD#..',
+  '.#HHHD#..........####...',
+  '.#HHHD#.................',
+  '..#HHD#.................',
+  '...###..................',
+] as const;
+
+const HAIR_AFRO_FRONT = [
+  '......############......',
+  '....##HHLLLLLHHHHH##....',
+  '..##HHLHHHHHHHHHHHHH##..',
+  '.#HHLLHHHHHLHHHHHHHHDH#.',
+  '#HHHHHHLHHHHHHHHLHHHDDH#',
+  '#HHLHHHHHHHHHHHHHHDDDDH#',
+  '#HHHHHHLHHHHHHHLHDDDDDH#',
+  '#HHHHH############DDDDH#',
+  '#HHHH#............#DDDH#',
+  '.#HH#..............#DD#.',
+  '..##................##..',
+] as const;
+
+const HAIR_AFRO_BACK = [
+  '......############......',
+  '....##HHLLLLLHHHHH##....',
+  '..##HHLHHHHHHHHHHHHH##..',
+  '.#HHLLHHHHHLHHHHHHHHDH#.',
+  '#HHHHHHLHHHHHHHHLHHHDDH#',
+  '#HHLHHHHHHHHHHHHHHDDDDH#',
+  '#HHHHHHLHHHHHHHLHDDDDDH#',
+  '#HHHLHHHHHHDDDDDDDDDDDH#',
+  '#HHHHHDDDDDDDDDDDDDDDDH#',
+  '.#HHHHDDDDDDDDDDDDDDDD#.',
+  '..#HHHDDDDDDDDDDDDDDD#..',
+  '...##DDDDDDDDDDDDDD##...',
+  '.....##############.....',
+] as const;
+
+// 6. MEDIUM — Médio / Repicado até pescoço/ombros
+const HAIR_MEDIUM_DIAG = [
+  '.....###########.....',
+  '...##HHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHDDDDDD#.',
+  '.#HHHHHHDDDDDDDDDDD#.',
+  '.#HHHHH##DDDDDDDD##..',
+  '.#HHHHH#.............',
+  '.#HHHHD#.............',
+  '.#HHHHD#.............',
+  '.#HHHDD#.............',
+  '.#HHHD#..............',
+  '..#HHD#..............',
+  '..#HD#...............',
+  '...##................',
+] as const;
+
+const HAIR_MEDIUM_FRONT = [
+  '.....############.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHH##########DDDD#.',
+  '.#HHH#..........#DDD#.',
+  '.#HHH#..........#DDD#.',
+  '.#HHD#..........#DDD#.',
+  '.#HHD#..........#DDD#.',
+  '..#HD#..........#DD#..',
+  '...##............##...',
+] as const;
+
+const HAIR_MEDIUM_BACK = [
+  '.....############.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHHDDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHHHHHHHHHDDDDDDD#.',
+  '.#HHHHHHHHHHDDDDDDDD#.',
+  '.#HHHHHHHHDDDDDDDDDD#.',
+  '.#HHHHHHHDDDDDDDDDDD#.',
+  '.#HHHHHDDDDDDDDDDDDD#.',
+  '..#HHHDDDDDDDDDDDD#...',
+  '...##HHDDDDDDDDDD##...',
+  '.....############.....',
+] as const;
+
+// 7. LONG — Longo Solto caindo pelas costas e ombros
+const HAIR_LONG_DIAG = [
+  '......###########.....',
+  '....##HHHHHHHHHHH##...',
+  '...#HHLLLLLHHHHHHHH#..',
+  '..#HHLHHHHHHHHHHHDDH#.',
+  '..#HHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHHHHHDDDDDDDDDDD#.',
+  '.#HHHHHH##DDDDDDDD##..',
+  '.#HHHHHH#.............',
+  '.#HHHHHD#.............',
+  '.#HHHHHD#.............',
+  '.#HHHHDD#.............',
+  '.#HHHHDD#.............',
+  '.#HHHLDD#.............',
+  '.#HHHHDD#.............',
+  '.#HHHDDD#.............',
+  '.#HHHDDD#.............',
+  '.#HHDDDD#.............',
+  '..#HDDD#..............',
+  '..#HDD#...............',
+  '...###................',
+] as const;
+
+const HAIR_LONG_FRONT = [
+  '.....############.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHH##########DDDD#.',
+  '.#HHH#..........#DDD#.',
+  '.#HHH#..........#DDD#.',
+  '.#HHH#..........#DDD#.',
+  '.#HHD#..........#DDD#.',
+  '.#HHD#..........#DDD#.',
+  '.#HHD#..........#DDD#.',
+  '.#HDD#..........#DDD#.',
+  '.#HDD#..........#DDD#.',
+  '..#HD#..........#DD#..',
+  '..#HD#..........#DD#..',
+  '...##............##...',
+] as const;
+
+const HAIR_LONG_BACK = [
+  '.....############.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHHDDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHHHHHHHHHDDDDDDD#.',
+  '.#HHHHHHHHHHDDDDDDDD#.',
+  '.#HHHHHHHHHDDDDDDDDD#.',
+  '.#HHHHHHHHDDDDDDDDDD#.',
+  '.#HHHHHHHHDDDDDDDDDD#.',
+  '.#HHHHHHHDDDDDDDDDDD#.',
+  '.#HHHHHHHDDDDDDDDDDD#.',
+  '.#HHHHHHDDDDDDDDDDDD#.',
+  '.#HHHHHDDDDDDDDDDDDD#.',
+  '.#HHHHDDDDDDDDDDDDDD#.',
+  '..#HHHDDDDDDDDDDDDD#..',
+  '..#HHDDDDDDDDDDDDDD#..',
+  '...##DDDDDDDDDDDD##...',
+  '.....############.....',
+] as const;
+
+// 8. PONYTAIL — Rabo de Cavalo dinâmico ao girar
+const HAIR_PONYTAIL_DIAG = [
   '........##########.....',
   '......##HHHHHHHHHH##...',
   '.....#HHLLLLLHHHHHHH#..',
@@ -423,27 +735,80 @@ const HAIR_PONYTAIL_DIAG_MATRIX = [
   '#HHH##HD#..............',
   '#HHD#.###..............',
   '#HHD#..................',
+  '#HDD#..................',
   '.#HD#..................',
   '..##...................',
 ] as const;
 
-// Cabelo cacheado: volume texturizado cobrindo totalmente a cabeça e laterais
-const HAIR_CURLY_MATRIX = [
-  '....####..#####.....',
-  '..##HHHH##HHHHH##...',
-  '.#HHLHHHHHHHHLHHH#..',
-  '#HHHHHLHHHHHHHHHDH#.',
-  '#HHLHHHHHHHHHHDDHH#.',
-  '#HHHHHHLHHHHDDDDDH#.',
-  '#HHHHDDDDHHDDDDDDH#.',
-  '.#HHH####DDDD####...',
-  '.#HHHD#..####.......',
-  '.#HHD#..............',
-  '..###...............',
+const HAIR_PONYTAIL_BACK = [
+  '.....############.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHH#TTTT#DDDDDD#.',
+  '.#HHHHH#HHLLHH#DDDDD#.',
+  '..#HHHH#HHHHHD#DDDD#..',
+  '...###.#HHHHDD#.###...',
+  '.......#HHHHDD#.......',
+  '.......#HHHDDD#.......',
+  '........#HHDD#........',
+  '........#HDDD#........',
+  '.........####.........',
 ] as const;
 
-// Boné: reposicionado 2–3px mais baixo, cobrindo toda a copa (y=2..10) e aba à frente
-const HAIR_CAP_DIAG_MATRIX = [
+// 9. BUN — Coque alto estilizado
+const HAIR_BUN_DIAG = [
+  '......######..........',
+  '....##HHLLHH##........',
+  '...#HLLHHHHHHD#.......',
+  '...#HHHHHHHDDD#.......',
+  '...##TTTTTTTT##.......',
+  '...##HHHHHHHHHH##.....',
+  '..#HHLLLLLHHHHHHH#....',
+  '.#HHLHHHHHHHHHHDDH#...',
+  '.#HHHHHHHHHHHHDDDD#...',
+  '.#HHHHHHHHHHDDDDDD#...',
+  '.#HHHHHDDDDDDDDDDD#...',
+  '.#HHHHDD##########....',
+  '.#HHHHD#..............',
+  '..#HHD#...............',
+  '...###................',
+] as const;
+
+const HAIR_BUN_FRONT = [
+  '........######........',
+  '......##HHLLHH##......',
+  '.....#HLLHHHHHHD#.....',
+  '.....#HHHHHHHDDD#.....',
+  '.....##TTTTTTTT##.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHH##########DDDD#.',
+  '.#HH##..........##DD#.',
+  '..##..............##..',
+] as const;
+
+const HAIR_BUN_BACK = [
+  '........######........',
+  '......##HHLLHH##......',
+  '.....#HLLHHHHHHD#.....',
+  '.....#HHHHHHHDDD#.....',
+  '.....##TTTTTTTT##.....',
+  '...##HHHHHHHHHHHH##...',
+  '..#HHLLLLLHHHHHHHHH#..',
+  '.#HHLHHHHHHHHHHHHDDH#.',
+  '.#HHHHHHHHHHHHHHDDDD#.',
+  '.#HHHHHHHHHHHHDDDDDD#.',
+  '.#HHHHHDDDDDDDDDDDDD#.',
+  '..#HHHDDDDDDDDDDDD#...',
+  '...###############....',
+] as const;
+
+// 10. CAP — Boné com aba definida e cor independente (capColor)
+const HAIR_CAP_DIAG = [
   '.....##########.........',
   '...##CCCCCCCCCC##.......',
   '..#CCLLLLCCCCCCCC#......',
@@ -455,7 +820,7 @@ const HAIR_CAP_DIAG_MATRIX = [
   '..########..############',
 ] as const;
 
-const HAIR_CAP_FRONT_MATRIX = [
+const HAIR_CAP_FRONT = [
   '.....############.....',
   '...##CCCCCCCCCCCC##...',
   '..#CCLLLLCCCCCCCCCC#..',
@@ -467,7 +832,7 @@ const HAIR_CAP_FRONT_MATRIX = [
   '...################...',
 ] as const;
 
-const HAIR_CAP_BACK_MATRIX = [
+const HAIR_CAP_BACK = [
   '.....############.....',
   '...##CCCCCCCCCCCC##...',
   '..#CCLLLLCCCCCCCCCC#..',
@@ -479,41 +844,58 @@ const HAIR_CAP_BACK_MATRIX = [
   '..######......######..',
 ] as const;
 
-// Calota craniana limpa para "Careca" usando skinTone + outline superior + brilho
-const BALD_DOME_DIAG_MATRIX = [
+// 11. BALD — Calota craniana 100% lisa em skinTone (sem resíduo de cabelo)
+const BALD_DOME_DIAG = [
   '....##########....',
   '..##SSLLLLSSSS##..',
-  '.#SSLSSSSSSSSSDD#.',
-  '.#SSSSSSSSSSSSSD#.',
-  '.#SSSSSSSSSSSSSD#.',
-  '.#SSSDSSSSSSSSSD#.',
-  '.#SSDD............',
-  '.#SDD.............',
-  '..#D..............',
+  '.#SSLSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSDD#',
+  '.#SSDDSSSSSSSSSDD#',
+  '..#DD.............',
 ] as const;
 
-const BALD_DOME_FRONT_MATRIX = [
+const BALD_DOME_FRONT = [
   '.....##########.....',
   '...##SSLLLLSSSS##...',
   '..#SSLSSSSSSSSSSDD#.',
   '.#SSSSSSSSSSSSSSSDD#',
   '.#SSSSSSSSSSSSSSSDD#',
   '.#SSSSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSSSDD#',
   '..#SD..........DDS#.',
+] as const;
+
+const BALD_DOME_BACK = [
+  '.....##########.....',
+  '...##SSLLLLSSSS##...',
+  '..#SSLSSSSSSSSSSDD#.',
+  '.#SSSSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSSSDD#',
+  '.#SSSSSSSSSSSSSSSDD#',
+  '.#SSSDDDDDDDDDDDDD#.',
+  '..#SDDDDDDDDDDDDD#..',
+  '...#DDDDDDDDDDDD#...',
+  '....############....',
 ] as const;
 
 function getHairLayerCanvas(
   hairStyle: HairStyle,
   hairColor: string,
+  capColor: string,
   skinTone: string,
   direction: SpriteDirection,
 ): HTMLCanvasElement {
   const mirror = isWestMirrored(direction);
   const back = isBackFacing(direction);
   const front = direction === 'south';
-  const side = isSideProfile(direction);
-  const dirKey = `${mirror ? 'W' : 'E'}|${back ? 'B' : front ? 'F' : side ? 'P' : 'D'}`;
-  const cacheKey = `${hairStyle}|${hairStyle === 'bald' ? skinTone : hairColor}|${dirKey}`;
+  const dirKey = getDirKey(direction);
+  const colorKey =
+    hairStyle === 'BALD' ? skinTone : hairStyle === 'CAP' ? capColor : hairColor;
+  const cacheKey = `${hairStyle}|${colorKey}|${dirKey}`;
   const cached = hairCanvasCache.get(cacheKey);
   if (cached) return cached;
 
@@ -521,63 +903,103 @@ function getHairLayerCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  if (hairStyle === 'bald') {
+  if (hairStyle === 'BALD') {
     const baldPalette: Record<string, string> = {
       '#': '#1C1613',
       S: skinTone,
-      L: shadeHex(skinTone, 1.24),
-      D: shadeHex(skinTone, 0.88),
+      L: shadeHex(skinTone, 1.22),
+      D: shadeHex(skinTone, 0.87),
     };
 
-    if (front || back) {
-      drawPixelMatrix(ctx, BALD_DOME_FRONT_MATRIX, 22, 2, baldPalette, false);
+    if (back) {
+      drawPixelMatrix(ctx, BALD_DOME_BACK, 22, 3, baldPalette, false);
+    } else if (front) {
+      drawPixelMatrix(ctx, BALD_DOME_FRONT, 22, 3, baldPalette, false);
     } else {
-      drawPixelMatrix(ctx, BALD_DOME_DIAG_MATRIX, 22, 2, baldPalette, mirror);
+      drawPixelMatrix(ctx, BALD_DOME_DIAG, 22, 3, baldPalette, mirror);
     }
 
     // Brilho especular suave no topo da careca
     const shineX = mirror ? SPRITE_SIZE - 1 - 28 : 28;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.fillRect(shineX, 4, 2, 1);
-    ctx.fillRect(shineX - (mirror ? -1 : 1), 5, 1, 1);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.fillRect(shineX, 5, 2, 1);
+    ctx.fillRect(shineX - (mirror ? -1 : 1), 6, 1, 1);
 
     hairCanvasCache.set(cacheKey, canvas);
     return canvas;
   }
 
+  const activeHex = hairStyle === 'CAP' ? capColor : hairColor;
   const palette: Record<string, string> = {
     '#': '#0A0B0E',
-    H: hairColor,
-    C: hairColor,
-    L: shadeHex(hairColor, 1.25),
-    D: shadeHex(hairColor, 0.68),
+    H: activeHex,
+    C: activeHex,
+    L: shadeHex(activeHex, 1.28),
+    D: shadeHex(activeHex, 0.65),
     A: '#F8FAFC',
     T: '#F59E0B',
   };
 
-  if (hairStyle === 'short') {
-    if (front || back) {
-      drawPixelMatrix(ctx, HAIR_SHORT_FRONT_MATRIX, 21, 2, palette, false);
-    } else {
-      drawPixelMatrix(ctx, HAIR_SHORT_DIAG_MATRIX, 21, 2, palette, mirror);
-    }
-  } else if (hairStyle === 'ponytail') {
-    if (front) {
-      drawPixelMatrix(ctx, HAIR_SHORT_FRONT_MATRIX, 21, 2, palette, false);
-    } else {
-      drawPixelMatrix(ctx, HAIR_PONYTAIL_DIAG_MATRIX, 18, 2, palette, mirror);
-    }
-  } else if (hairStyle === 'curly') {
-    drawPixelMatrix(ctx, HAIR_CURLY_MATRIX, 21, 1, palette, mirror);
-  } else if (hairStyle === 'cap') {
-    if (back) {
-      drawPixelMatrix(ctx, HAIR_CAP_BACK_MATRIX, 21, 2, palette, false);
-    } else if (front) {
-      drawPixelMatrix(ctx, HAIR_CAP_FRONT_MATRIX, 21, 2, palette, false);
-    } else {
-      // Desce o boné para y=2 cobrindo totalmente o topo do cabelo original até a testa
-      drawPixelMatrix(ctx, HAIR_CAP_DIAG_MATRIX, 21, 2, palette, mirror);
-    }
+  switch (hairStyle) {
+    case 'SHORT':
+      if (back) drawPixelMatrix(ctx, HAIR_SHORT_BACK, 21, 2, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_SHORT_FRONT, 21, 2, palette, false);
+      else drawPixelMatrix(ctx, HAIR_SHORT_DIAG, 21, 2, palette, mirror);
+      break;
+
+    case 'UNDERCUT':
+      if (back) drawPixelMatrix(ctx, HAIR_UNDERCUT_BACK, 21, 1, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_UNDERCUT_FRONT, 21, 1, palette, false);
+      else drawPixelMatrix(ctx, HAIR_UNDERCUT_DIAG, 21, 0, palette, mirror);
+      break;
+
+    case 'SIDE_PART':
+      if (back) drawPixelMatrix(ctx, HAIR_SHORT_BACK, 21, 2, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_SIDE_PART_FRONT, 21, 2, palette, false);
+      else drawPixelMatrix(ctx, HAIR_SIDE_PART_DIAG, 21, 2, palette, mirror);
+      break;
+
+    case 'CURLY':
+      if (back) drawPixelMatrix(ctx, HAIR_CURLY_BACK, 22, 1, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_CURLY_FRONT, 22, 1, palette, false);
+      else drawPixelMatrix(ctx, HAIR_CURLY_DIAG, 21, 1, palette, mirror);
+      break;
+
+    case 'AFRO':
+      if (back) drawPixelMatrix(ctx, HAIR_AFRO_BACK, 20, 0, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_AFRO_FRONT, 20, 0, palette, false);
+      else drawPixelMatrix(ctx, HAIR_AFRO_DIAG, 20, 0, palette, mirror);
+      break;
+
+    case 'MEDIUM':
+      if (back) drawPixelMatrix(ctx, HAIR_MEDIUM_BACK, 21, 2, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_MEDIUM_FRONT, 21, 2, palette, false);
+      else drawPixelMatrix(ctx, HAIR_MEDIUM_DIAG, 21, 2, palette, mirror);
+      break;
+
+    case 'LONG':
+      if (back) drawPixelMatrix(ctx, HAIR_LONG_BACK, 21, 2, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_LONG_FRONT, 21, 2, palette, false);
+      else drawPixelMatrix(ctx, HAIR_LONG_DIAG, 20, 2, palette, mirror);
+      break;
+
+    case 'PONYTAIL':
+      if (direction === 'north') drawPixelMatrix(ctx, HAIR_PONYTAIL_BACK, 21, 2, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_SHORT_FRONT, 21, 2, palette, false);
+      else drawPixelMatrix(ctx, HAIR_PONYTAIL_DIAG, 18, 2, palette, mirror);
+      break;
+
+    case 'BUN':
+      if (back) drawPixelMatrix(ctx, HAIR_BUN_BACK, 21, 0, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_BUN_FRONT, 21, 0, palette, false);
+      else drawPixelMatrix(ctx, HAIR_BUN_DIAG, 21, 0, palette, mirror);
+      break;
+
+    case 'CAP':
+      if (back) drawPixelMatrix(ctx, HAIR_CAP_BACK, 21, 2, palette, false);
+      else if (front) drawPixelMatrix(ctx, HAIR_CAP_FRONT, 21, 2, palette, false);
+      else drawPixelMatrix(ctx, HAIR_CAP_DIAG, 21, 2, palette, mirror);
+      break;
   }
 
   hairCanvasCache.set(cacheKey, canvas);
@@ -587,29 +1009,158 @@ function getHairLayerCanvas(
 function getHairLayerTexture(
   hairStyle: HairStyle,
   hairColor: string,
+  capColor: string,
   skinTone: string,
   direction: SpriteDirection,
 ): Texture {
-  const mirror = isWestMirrored(direction);
-  const back = isBackFacing(direction);
-  const front = direction === 'south';
-  const side = isSideProfile(direction);
-  const dirKey = `${mirror ? 'W' : 'E'}|${back ? 'B' : front ? 'F' : side ? 'P' : 'D'}`;
-  const cacheKey = `${hairStyle}|${hairStyle === 'bald' ? skinTone : hairColor}|${dirKey}`;
+  const dirKey = getDirKey(direction);
+  const colorKey =
+    hairStyle === 'BALD' ? skinTone : hairStyle === 'CAP' ? capColor : hairColor;
+  const cacheKey = `${hairStyle}|${colorKey}|${dirKey}`;
   const cached = hairTextureCache.get(cacheKey);
   if (cached) return cached;
 
-  const canvas = getHairLayerCanvas(hairStyle, hairColor, skinTone, direction);
+  const canvas = getHairLayerCanvas(hairStyle, hairColor, capColor, skinTone, direction);
   const texture = canvasToNearestTexture(canvas);
   hairTextureCache.set(cacheKey, texture);
   return texture;
 }
 
 // ============================================================================
-// CAMADA 3 — Óculos Procedurais Pixel Art Centralizados na Linha dos Olhos
+// CAMADA 3 — Barba / Bigode (FacialHairStyle) acompanhando hairColor
 // ============================================================================
 
-// SOUTH-EAST / SOUTH-WEST: olhos exatamente em y=13..14, orelha em y=13..15
+const STUBBLE_DIAG = [
+  'S.........S',
+  'S..S.S.S..S',
+  '.S.SSSSS.S.',
+  '..SSSSSSS..',
+] as const;
+
+const STUBBLE_FRONT = [
+  'S.........S',
+  'S..SSSSS..S',
+  '.S.SSSSS.S.',
+  '..SSSSSSS..',
+] as const;
+
+const STUBBLE_SIDE = [
+  '....S..S',
+  '...S.SSS',
+  '....SSSS',
+  '.....SSS',
+] as const;
+
+const GOATEE_DIAG = [
+  '....HHHHH..',
+  '...H....H..',
+  '....HHHH...',
+  '.....DD....',
+] as const;
+
+const GOATEE_FRONT = [
+  '...HHHHH...',
+  '..H.....H..',
+  '...HHHHH...',
+  '....DDD....',
+] as const;
+
+const GOATEE_SIDE = [
+  '.....HHH',
+  '......HH',
+  '.....HDD',
+  '......DD',
+] as const;
+
+const FULL_BEARD_DIAG = [
+  '#.........#',
+  '#H..HHH..H#',
+  '#HH#...#HH#',
+  '.#HHHHHHH#.',
+  '..#HHDDD#..',
+  '...#####...',
+] as const;
+
+const FULL_BEARD_FRONT = [
+  '#.........#',
+  '#H.HHHHH.H#',
+  '#HH#...#HH#',
+  '.#HHHHHHH#.',
+  '..#HHDDD#..',
+  '...#####...',
+] as const;
+
+const FULL_BEARD_SIDE = [
+  '...#...H',
+  '...#HHHH',
+  '....#HHD',
+  '.....#DD',
+  '......##',
+] as const;
+
+function getFacialHairCanvas(
+  facialHair: FacialHairStyle,
+  hairColor: string,
+  direction: SpriteDirection,
+): HTMLCanvasElement {
+  const dirKey = getDirKey(direction);
+  const cacheKey = `${facialHair}|${hairColor}|${dirKey}`;
+  const cached = facialHairCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = createPixelCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx || facialHair === 'NONE' || isBackFacing(direction)) {
+    facialHairCanvasCache.set(cacheKey, canvas);
+    return canvas;
+  }
+
+  const mirror = isWestMirrored(direction);
+  const palette: Record<string, string> = {
+    '#': '#0A0B0E',
+    H: hairColor,
+    D: shadeHex(hairColor, 0.68),
+    S: shadeHex(hairColor, 0.78, 0.55),
+  };
+
+  if (facialHair === 'STUBBLE') {
+    if (direction === 'south') drawPixelMatrix(ctx, STUBBLE_FRONT, 26, 16, palette, false);
+    else if (isSideProfile(direction)) drawPixelMatrix(ctx, STUBBLE_SIDE, 31, 16, palette, mirror);
+    else drawPixelMatrix(ctx, STUBBLE_DIAG, 27, 16, palette, mirror);
+  } else if (facialHair === 'GOATEE') {
+    if (direction === 'south') drawPixelMatrix(ctx, GOATEE_FRONT, 26, 16, palette, false);
+    else if (isSideProfile(direction)) drawPixelMatrix(ctx, GOATEE_SIDE, 31, 16, palette, mirror);
+    else drawPixelMatrix(ctx, GOATEE_DIAG, 27, 16, palette, mirror);
+  } else if (facialHair === 'FULL_BEARD') {
+    if (direction === 'south') drawPixelMatrix(ctx, FULL_BEARD_FRONT, 26, 15, palette, false);
+    else if (isSideProfile(direction)) drawPixelMatrix(ctx, FULL_BEARD_SIDE, 31, 15, palette, mirror);
+    else drawPixelMatrix(ctx, FULL_BEARD_DIAG, 27, 15, palette, mirror);
+  }
+
+  facialHairCanvasCache.set(cacheKey, canvas);
+  return canvas;
+}
+
+function getFacialHairTexture(
+  facialHair: FacialHairStyle,
+  hairColor: string,
+  direction: SpriteDirection,
+): Texture {
+  const dirKey = getDirKey(direction);
+  const cacheKey = `${facialHair}|${hairColor}|${dirKey}`;
+  const cached = facialHairTextureCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = getFacialHairCanvas(facialHair, hairColor, direction);
+  const texture = canvasToNearestTexture(canvas);
+  facialHairTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+// ============================================================================
+// CAMADA 4 — Acessórios (Óculos, Headset TI, Gorro)
+// ============================================================================
+
 const GLASSES_DIAG_MATRIX = [
   '......####..####.',
   '######GLG###GLG##',
@@ -617,7 +1168,6 @@ const GLASSES_DIAG_MATRIX = [
   '......###...###..',
 ] as const;
 
-// SOUTH (de frente): olhos exatamente em x=26..29 e x=33..36, y=13..14
 const GLASSES_FRONT_MATRIX = [
   '..####...####..',
   '##GLGG###GLGG##',
@@ -625,7 +1175,6 @@ const GLASSES_FRONT_MATRIX = [
   '..####...####..',
 ] as const;
 
-// EAST / WEST (perfil): olho em x=35..37 (east) / x=25..27 (west), y=14..15
 const GLASSES_SIDE_MATRIX = [
   '......####.',
   '######GLGG#',
@@ -633,57 +1182,278 @@ const GLASSES_SIDE_MATRIX = [
   '......####.',
 ] as const;
 
-function getGlassesLayerCanvas(direction: SpriteDirection): HTMLCanvasElement {
-  const cached = glassesCanvasCache.get(direction);
+// Headset TI: arco superior + concha auricular + haste do microfone + LED ciano
+const HEADSET_DIAG_MATRIX = [
+  '.....##########.....',
+  '...##MMMMMMMMMM##...',
+  '..#MM..........MM#..',
+  '.#M..............M#.',
+  '.#M..............M#.',
+  '.#M...............#.',
+  '#M#.................',
+  '#MM#................',
+  '#MCM#...............',
+  '#MMM#...............',
+  '#MM#................',
+  '.##MMM..............',
+  '......MMM...........',
+  '.........MMCC.......',
+] as const;
+
+const HEADSET_FRONT_MATRIX = [
+  '.....############.....',
+  '...##MMMMMMMMMMMM##...',
+  '..#MM............MM#..',
+  '.#M................M#.',
+  '.#M................M#.',
+  '#M#................#M#',
+  '#MM#..............#MM#',
+  '#MCM#............#MCM#',
+  '#MMM#............#MMM#',
+  '#MM#..............#MM#',
+  '.##MMM............##..',
+  '.....MMMMCC...........',
+] as const;
+
+const HEADSET_BACK_MATRIX = [
+  '.....############.....',
+  '...##MMMMMMMMMMMM##...',
+  '..#MM............MM#..',
+  '.#M................M#.',
+  '.#M................M#.',
+  '#M#................#M#',
+  '#MM#..............#MM#',
+  '#MCM#............#MCM#',
+  '#MMM#............#MMM#',
+  '#MM#..............#MM#',
+  '.##................##.',
+] as const;
+
+// Gorro (Beanie) de malha com dobra canelada na testa
+const BEANIE_DIAG_MATRIX = [
+  '......########......',
+  '....##BBBBBBBB##....',
+  '...#BBLLLLBBBBBD#...',
+  '..#BBLBBBBBBBBDDD#..',
+  '..#BBBBBBBBBBBDDD#..',
+  '.#BBBBBBBBBBBBDDDD#.',
+  '.#DDDDDDDDDDDDDDDD#.',
+  '.#B#D#B#D#B#D#B#D##.',
+  '.##################.',
+] as const;
+
+const BEANIE_FRONT_MATRIX = [
+  '......##########......',
+  '....##BBBBBBBBBB##....',
+  '...#BBLLLLBBBBBBBD#...',
+  '..#BBLBBBBBBBBBBDDD#..',
+  '.#BBBBBBBBBBBBBBDDDD#.',
+  '.#DDDDDDDDDDDDDDDDDD#.',
+  '.#B#D#B#D#B#D#B#D#B##.',
+  '..##################..',
+] as const;
+
+function getAccessoryCanvas(
+  accessory: AvatarAccessory,
+  capColor: string,
+  direction: SpriteDirection,
+): HTMLCanvasElement {
+  const dirKey = getDirKey(direction);
+  const colorKey = accessory === 'BEANIE' ? capColor : 'default';
+  const cacheKey = `${accessory}|${colorKey}|${dirKey}`;
+  const cached = accessoryCanvasCache.get(cacheKey);
   if (cached) return cached;
 
   const canvas = createPixelCanvas();
   const ctx = canvas.getContext('2d');
-  if (!ctx || isBackFacing(direction)) {
-    glassesCanvasCache.set(direction, canvas);
+  if (!ctx || accessory === 'NONE') {
+    accessoryCanvasCache.set(cacheKey, canvas);
     return canvas;
   }
 
-  const palette: Record<string, string> = {
-    '#': '#0F172A',
-    G: 'rgba(186, 230, 253, 0.52)',
-    L: 'rgba(255, 255, 255, 0.92)',
-  };
+  const mirror = isWestMirrored(direction);
+  const back = isBackFacing(direction);
 
-  if (direction === 'south') {
-    drawPixelMatrix(ctx, GLASSES_FRONT_MATRIX, 24, 12, palette, false);
-  } else if (direction === 'east') {
-    drawPixelMatrix(ctx, GLASSES_SIDE_MATRIX, 28, 13, palette, false);
-  } else if (direction === 'west') {
-    drawPixelMatrix(ctx, GLASSES_SIDE_MATRIX, 28, 13, palette, true);
-  } else {
-    // south-east (normal) e south-west (espelhado com precisão na linha dos olhos y=13..14)
-    drawPixelMatrix(ctx, GLASSES_DIAG_MATRIX, 24, 12, palette, isWestMirrored(direction));
+  if (accessory === 'GLASSES') {
+    if (!back) {
+      const palette: Record<string, string> = {
+        '#': '#0F172A',
+        G: 'rgba(186, 230, 253, 0.52)',
+        L: 'rgba(255, 255, 255, 0.92)',
+      };
+      if (direction === 'south') {
+        drawPixelMatrix(ctx, GLASSES_FRONT_MATRIX, 24, 12, palette, false);
+      } else if (isSideProfile(direction)) {
+        drawPixelMatrix(ctx, GLASSES_SIDE_MATRIX, 28, 13, palette, mirror);
+      } else {
+        drawPixelMatrix(ctx, GLASSES_DIAG_MATRIX, 24, 12, palette, mirror);
+      }
+    }
+  } else if (accessory === 'HEADSET') {
+    const palette: Record<string, string> = {
+      '#': '#090D16',
+      M: '#334155',
+      C: '#38BDF8',
+    };
+    if (back) {
+      drawPixelMatrix(ctx, HEADSET_BACK_MATRIX, 21, 5, palette, false);
+    } else if (direction === 'south') {
+      drawPixelMatrix(ctx, HEADSET_FRONT_MATRIX, 21, 5, palette, false);
+    } else {
+      drawPixelMatrix(ctx, HEADSET_DIAG_MATRIX, 22, 4, palette, mirror);
+    }
+  } else if (accessory === 'BEANIE') {
+    const palette: Record<string, string> = {
+      '#': '#0A0B0E',
+      B: capColor,
+      L: shadeHex(capColor, 1.25),
+      D: shadeHex(capColor, 0.68),
+    };
+    if (direction === 'south' || back) {
+      drawPixelMatrix(ctx, BEANIE_FRONT_MATRIX, 21, 1, palette, false);
+    } else {
+      drawPixelMatrix(ctx, BEANIE_DIAG_MATRIX, 22, 1, palette, mirror);
+    }
   }
 
-  glassesCanvasCache.set(direction, canvas);
+  accessoryCanvasCache.set(cacheKey, canvas);
   return canvas;
 }
 
-function getGlassesLayerTexture(direction: SpriteDirection): Texture {
-  const cached = glassesTextureCache.get(direction);
+function getAccessoryTexture(
+  accessory: AvatarAccessory,
+  capColor: string,
+  direction: SpriteDirection,
+): Texture {
+  const dirKey = getDirKey(direction);
+  const colorKey = accessory === 'BEANIE' ? capColor : 'default';
+  const cacheKey = `${accessory}|${colorKey}|${dirKey}`;
+  const cached = accessoryTextureCache.get(cacheKey);
   if (cached) return cached;
 
-  const canvas = getGlassesLayerCanvas(direction);
+  const canvas = getAccessoryCanvas(accessory, capColor, direction);
   const texture = canvasToNearestTexture(canvas);
-  glassesTextureCache.set(direction, texture);
+  accessoryTextureCache.set(cacheKey, texture);
   return texture;
 }
 
 // ============================================================================
-// PREVIEW AO VIVO (Compartilhado com o Modal "Meu Avatar" em 4x pixelated)
+// CAMADA 5 — Item na Mão (TABLET nativo, COFFEE, LAPTOP, CABLE)
+// ============================================================================
+
+const HAND_COFFEE_MATRIX = [
+  '..S.S....',
+  '...S.....',
+  '.######..',
+  '#CCCCCC##',
+  '#WWWWWW#W',
+  '#WWLLWW##',
+  '#WWWWWW#.',
+  '#DDDDDD#.',
+  '.######..',
+] as const;
+
+const HAND_LAPTOP_MATRIX = [
+  '..########..',
+  '.#GGGGGGGG#.',
+  '.#GLLLLLLG#.',
+  '.#GLLCCLLG#.',
+  '.#GLLLLLLG#.',
+  '###########.',
+  '#DDDDDDDDDD#',
+  '.##########.',
+] as const;
+
+const HAND_CABLE_MATRIX = [
+  '..######..',
+  '.#BBBBBB#.',
+  '#BB####BB#',
+  '#B#....#B#',
+  '#BB####BB#',
+  '.#BBBBBB#.',
+  '..##BB##..',
+  '....#Y#...',
+  '....###...',
+] as const;
+
+function getHandItemCanvas(
+  handItem: AvatarHandItem,
+  direction: SpriteDirection,
+): HTMLCanvasElement {
+  const dirKey = getDirKey(direction);
+  const cacheKey = `${handItem}|${dirKey}`;
+  const cached = handItemCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = createPixelCanvas();
+  const ctx = canvas.getContext('2d');
+  // TABLET usa o tablet ciano nativo do sprite base
+  if (!ctx || handItem === 'TABLET') {
+    handItemCanvasCache.set(cacheKey, canvas);
+    return canvas;
+  }
+
+  const mirror = isWestMirrored(direction);
+  const originX = direction === 'south' ? 37 : direction === 'north' ? 18 : 37;
+  const originY = direction === 'north' ? 32 : 30;
+
+  if (handItem === 'COFFEE') {
+    const palette: Record<string, string> = {
+      '#': '#0A0B0E',
+      W: '#F8FAFC',
+      L: '#FFFFFF',
+      D: '#CBD5E1',
+      C: '#451A03',
+      S: 'rgba(226, 232, 240, 0.72)',
+    };
+    drawPixelMatrix(ctx, HAND_COFFEE_MATRIX, originX, originY, palette, mirror);
+  } else if (handItem === 'LAPTOP') {
+    const palette: Record<string, string> = {
+      '#': '#0A0B0E',
+      G: '#334155',
+      D: '#64748B',
+      L: '#38BDF8',
+      C: '#E0F2FE',
+    };
+    drawPixelMatrix(ctx, HAND_LAPTOP_MATRIX, originX - 1, originY, palette, mirror);
+  } else if (handItem === 'CABLE') {
+    const palette: Record<string, string> = {
+      '#': '#0A0B0E',
+      B: '#2563EB',
+      Y: '#FACC15',
+    };
+    drawPixelMatrix(ctx, HAND_CABLE_MATRIX, originX, originY, palette, mirror);
+  }
+
+  handItemCanvasCache.set(cacheKey, canvas);
+  return canvas;
+}
+
+function getHandItemTexture(
+  handItem: AvatarHandItem,
+  direction: SpriteDirection,
+): Texture {
+  const dirKey = getDirKey(direction);
+  const cacheKey = `${handItem}|${dirKey}`;
+  const cached = handItemTextureCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = getHandItemCanvas(handItem, direction);
+  const texture = canvasToNearestTexture(canvas);
+  handItemTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+// ============================================================================
+// PREVIEW AO VIVO (Compartilhado com Modal "Meu Avatar" e MiniAvatar.tsx)
 // ============================================================================
 
 export async function renderAvatarPreviewToCanvas(
   targetCanvas: HTMLCanvasElement,
-  config: AvatarConfig,
+  rawConfig: AvatarConfig,
   direction: SpriteDirection = 'south-east',
 ): Promise<void> {
+  const config = normalizeAvatarConfig(rawConfig, rawConfig.shirtColor);
   const baseImages = await loadTechnicianSprites();
   const ctx = targetCanvas.getContext('2d');
   if (!ctx) return;
@@ -693,17 +1463,33 @@ export async function renderAvatarPreviewToCanvas(
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 
-  // 1. Base PNG recolorido (com notebook nativo do sprite preservado)
+  // 1. Base PNG recolorido
   ctx.drawImage(getRecoloredBaseCanvas(baseImages, direction, config), 0, 0);
-  // 2. Cabelo / Boné / Careca
+
+  // 2. Barba / Bigode (sobre a mandíbula, antes de cabelos longos/acessórios)
+  const facialHair = config.facialHair ?? 'NONE';
+  if (facialHair !== 'NONE') {
+    ctx.drawImage(getFacialHairCanvas(facialHair, config.hairColor, direction), 0, 0);
+  }
+
+  // 3. Cabelo / Boné / Careca
+  const capColor = config.capColor ?? config.shirtColor;
   ctx.drawImage(
-    getHairLayerCanvas(config.hairStyle, config.hairColor, config.skinTone, direction),
+    getHairLayerCanvas(config.hairStyle, config.hairColor, capColor, config.skinTone, direction),
     0,
     0,
   );
-  // 3. Óculos centralizados na linha dos olhos
-  if (config.glasses) {
-    ctx.drawImage(getGlassesLayerCanvas(direction), 0, 0);
+
+  // 4. Acessório (Óculos / Headset TI / Gorro)
+  const accessory = config.accessory ?? (config.glasses ? 'GLASSES' : 'NONE');
+  if (accessory !== 'NONE') {
+    ctx.drawImage(getAccessoryCanvas(accessory, capColor, direction), 0, 0);
+  }
+
+  // 5. Item na mão (se diferente do Tablet nativo)
+  const handItem = config.handItem ?? 'TABLET';
+  if (handItem !== 'TABLET') {
+    ctx.drawImage(getHandItemCanvas(handItem, direction), 0, 0);
   }
 }
 
@@ -716,8 +1502,10 @@ interface AvatarNode {
   container: Container;
   characterContainer: Container;
   baseSprite: Sprite;
+  facialHairSprite: Sprite;
   hairSprite: Sprite;
-  glassesSprite: Sprite;
+  accessorySprite: Sprite;
+  handItemSprite: Sprite;
   baseRing: Graphics;
   activeRing: Graphics;
   config: AvatarConfig;
@@ -742,7 +1530,7 @@ export interface LiveAvatarAnchor {
 }
 
 function getEffectiveConfig(user: UserSummaryDTO): AvatarConfig {
-  return user.avatarConfig ?? buildDefaultAvatarConfig(user.avatarColor);
+  return normalizeAvatarConfig(user.avatarConfig, user.avatarColor);
 }
 
 export class AvatarLayerManager {
@@ -795,7 +1583,10 @@ export class AvatarLayerManager {
           cfg.shirtColor,
           cfg.hairStyle,
           cfg.hairColor,
-          cfg.glasses ? '1' : '0',
+          cfg.capColor ?? '',
+          cfg.facialHair ?? 'NONE',
+          cfg.accessory ?? (cfg.glasses ? 'GLASSES' : 'NONE'),
+          cfg.handItem ?? 'TABLET',
           user.id === activeUserId ? 'active' : '',
         ].join('|');
 
@@ -899,26 +1690,47 @@ export class AvatarLayerManager {
   }
 
   private applyLayeredTextures(node: AvatarNode, direction: SpriteDirection): void {
-    const cfg = node.config;
+    const cfg = normalizeAvatarConfig(node.config, node.config.shirtColor);
+    const capColor = cfg.capColor ?? cfg.shirtColor;
+    const facialHair = cfg.facialHair ?? 'NONE';
+    const accessory = cfg.accessory ?? (cfg.glasses ? 'GLASSES' : 'NONE');
+    const handItem = cfg.handItem ?? 'TABLET';
 
     // 1. Camada Base (Sprite PNG do PixelLab com pele/camisa recalibrados)
     node.baseSprite.texture = getBaseSpriteTexture(this.baseImages, direction, cfg);
 
-    // 2. Camada Procedural de Cabelo / Boné / Careca
+    // 2. Barba / Bigode
+    if (facialHair !== 'NONE' && !isBackFacing(direction)) {
+      node.facialHairSprite.texture = getFacialHairTexture(facialHair, cfg.hairColor, direction);
+      node.facialHairSprite.visible = true;
+    } else {
+      node.facialHairSprite.visible = false;
+    }
+
+    // 3. Cabelo / Boné / Careca
     node.hairSprite.texture = getHairLayerTexture(
       cfg.hairStyle,
       cfg.hairColor,
+      capColor,
       cfg.skinTone,
       direction,
     );
     node.hairSprite.visible = true;
 
-    // 3. Camada Procedural de Óculos
-    if (cfg.glasses && !isBackFacing(direction)) {
-      node.glassesSprite.texture = getGlassesLayerTexture(direction);
-      node.glassesSprite.visible = true;
+    // 4. Acessório (Óculos / Headset TI / Gorro)
+    if (accessory !== 'NONE') {
+      node.accessorySprite.texture = getAccessoryTexture(accessory, capColor, direction);
+      node.accessorySprite.visible = true;
     } else {
-      node.glassesSprite.visible = false;
+      node.accessorySprite.visible = false;
+    }
+
+    // 5. Item na mão
+    if (handItem !== 'TABLET') {
+      node.handItemSprite.texture = getHandItemTexture(handItem, direction);
+      node.handItemSprite.visible = true;
+    } else {
+      node.handItemSprite.visible = false;
     }
   }
 
@@ -943,10 +1755,18 @@ export class AvatarLayerManager {
     characterContainer.scale.set(1.1);
 
     const baseSprite = this.createLayeredSprite();
+    const facialHairSprite = this.createLayeredSprite();
     const hairSprite = this.createLayeredSprite();
-    const glassesSprite = this.createLayeredSprite();
+    const accessorySprite = this.createLayeredSprite();
+    const handItemSprite = this.createLayeredSprite();
 
-    characterContainer.addChild(baseSprite, hairSprite, glassesSprite);
+    characterContainer.addChild(
+      baseSprite,
+      facialHairSprite,
+      hairSprite,
+      accessorySprite,
+      handItemSprite,
+    );
 
     container.addChild(activeRing, baseRing, characterContainer);
 
@@ -955,8 +1775,10 @@ export class AvatarLayerManager {
       container,
       characterContainer,
       baseSprite,
+      facialHairSprite,
       hairSprite,
-      glassesSprite,
+      accessorySprite,
+      handItemSprite,
       baseRing,
       activeRing,
       config,

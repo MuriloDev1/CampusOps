@@ -1,25 +1,38 @@
 import { useEffect, useState } from 'react';
 import {
   Armchair,
+  BookOpen,
+  Building2,
   CalendarClock,
   CheckCircle2,
+  ChevronRight,
   ClipboardPlus,
+  GraduationCap,
   MapPin,
   Monitor,
   PenTool,
   Projector,
+  Sparkles,
   Tv,
+  User,
   Wrench,
   X,
 } from 'lucide-react';
 import {
+  KNOWLEDGE_CATEGORY_LABELS,
   ROOM_EQUIPMENT_LABELS,
   ROOM_TYPE_LABELS,
+  type KnowledgeEntryDTO,
   type RoomDTO,
   type ScheduleEventDTO,
   type ShiftHandoffDTO,
   type UserDTO,
 } from '@campusops/shared';
+import {
+  formatTiKeywordTag,
+  getScheduleCategory,
+  parseScheduleMetaFields,
+} from '../lib/scheduleMeta.js';
 import {
   STATUS_PRESENTATION,
   formatCompactRoomLabel,
@@ -27,7 +40,6 @@ import {
   getRoomFurnitureSpec,
 } from '../lib/statusTokens.js';
 import { VISUAL_STATE_COLORS, buildRoomAlertMap, getRoomVisualState } from '../pixi/iso.js';
-import { formatTiKeywordTag } from './ScheduleTimeline.js';
 
 interface RoomDetailDrawerProps {
   room: RoomDTO | null;
@@ -35,10 +47,12 @@ interface RoomDetailDrawerProps {
   activeUser: UserDTO | null;
   handoffs: ShiftHandoffDTO[];
   schedules: ScheduleEventDTO[];
+  knowledgeEntries?: KnowledgeEntryDTO[];
   busyAction: string | null;
   onClose: () => void;
   onMoveHere: (room: RoomDTO) => void;
   onOpenNewHandoff: (roomId: string) => void;
+  onOpenKnowledge?: (entryId?: string, roomId?: string) => void;
   onAssumeHandoff: (handoffId: string) => void;
   onResolveHandoff: (handoffId: string) => void;
   onAssumeSchedule: (scheduleId: string, moveTechnician?: boolean) => void;
@@ -62,10 +76,12 @@ export function RoomDetailDrawer({
   activeUser,
   handoffs,
   schedules,
+  knowledgeEntries,
   busyAction,
   onClose,
   onMoveHere,
   onOpenNewHandoff,
+  onOpenKnowledge,
   onAssumeHandoff,
   onResolveHandoff,
   onAssumeSchedule,
@@ -99,6 +115,7 @@ export function RoomDetailDrawer({
   const isActiveUserHere = activeUser?.currentRoomId === room.id;
   const roomHandoffs = handoffs.filter((h) => h.roomId === room.id);
   const roomSchedules = schedules.filter((s) => s.roomId === room.id);
+  const roomKnowledge = (knowledgeEntries ?? []).filter((entry) => entry.roomId === room.id);
 
   const currentReservation = roomSchedules.find((s) => {
     const start = new Date(s.startsAt).getTime();
@@ -309,6 +326,45 @@ export function RoomDetailDrawer({
         )}
       </section>
 
+      {/* Guias & Soluções desta Sala */}
+      {roomKnowledge.length > 0 && (
+        <section>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h4 className="font-display flex items-center gap-1.5 text-sm font-bold text-white">
+              <BookOpen className="h-4 w-4 text-accent" />
+              Guias &amp; Soluções desta Sala
+              <span className="font-mono-num rounded-[2px] bg-accent/20 px-1.5 py-0.5 text-[11px] font-bold text-accent">
+                {roomKnowledge.length}
+              </span>
+            </h4>
+          </div>
+
+          <div className="space-y-1.5">
+            {roomKnowledge.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => onOpenKnowledge?.(entry.id, room.id)}
+                className="flex w-full items-center justify-between gap-2 rounded-[3px] border-2 border-line bg-ink-900 px-3 py-2 text-left transition hover:border-accent"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-[2px] border border-accent/40 bg-ink-950 px-1.5 py-0.5 text-[10px] font-bold text-accent">
+                      {KNOWLEDGE_CATEGORY_LABELS[entry.category]}
+                    </span>
+                    <span className="font-mono-num text-[10px] text-slate-400">
+                      {entry.steps.length} {entry.steps.length === 1 ? 'passo' : 'passos'}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-xs font-bold text-white">{entry.title}</p>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Técnicos no local */}
       <section>
         <h4 className="font-display mb-2 text-sm font-bold text-white">
@@ -396,15 +452,21 @@ export function RoomDetailDrawer({
         ) : (
           <div className="space-y-2">
             {roomSchedules.map((ev) => {
+              const category = getScheduleCategory(ev);
+              const meta = parseScheduleMetaFields(ev);
+              const isTiPrep = category === 'TI_PREP';
+              const isWellness = category === 'WELLNESS';
               const startMs = new Date(ev.startsAt).getTime();
               const endMs = new Date(ev.endsAt).getTime();
               const isNow = nowMs >= startMs && nowMs <= endMs;
               const isSoonPending =
-                ev.requiresTiPrep &&
+                isTiPrep &&
                 ev.prepStatus === 'PENDING' &&
                 startMs > nowMs &&
                 startMs - nowMs <= 60 * 60_000;
-              const tags = Array.from(new Set(ev.matchedKeywords.map(formatTiKeywordTag)));
+              const tags = isTiPrep
+                ? Array.from(new Set(ev.matchedKeywords.map(formatTiKeywordTag)))
+                : [];
 
               return (
                 <div
@@ -414,9 +476,11 @@ export function RoomDetailDrawer({
                       ? 'border-onsite'
                       : isSoonPending
                         ? 'border-warn'
-                        : ev.requiresTiPrep && ev.prepStatus === 'PENDING'
+                        : isTiPrep && ev.prepStatus === 'PENDING'
                           ? 'border-warn/70'
-                          : 'border-line'
+                          : isWellness
+                            ? 'border-cyan-500/40'
+                            : 'border-line'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -430,7 +494,7 @@ export function RoomDetailDrawer({
                         </span>
                       )}
                     </div>
-                    {ev.requiresTiPrep && (
+                    {isTiPrep ? (
                       <span
                         className={`rounded-[2px] px-1.5 py-0.5 text-[10px] font-bold ${
                           ev.prepStatus === 'PENDING'
@@ -446,10 +510,46 @@ export function RoomDetailDrawer({
                             ? '▲ Em preparo'
                             : '● Pronto'}
                       </span>
+                    ) : isWellness ? (
+                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-500/50 bg-cyan-950/60 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        Bem-Estar / Limpeza
+                      </span>
+                    ) : (
+                      <span className="rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                        ○ Aula
+                      </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs font-bold text-white">{ev.title}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">{ev.description}</p>
+                  <p className="mt-1.5 text-xs font-bold text-white">
+                    {ev.title.replace(/^Noturno\s*·\s*/i, '')}
+                  </p>
+
+                  {(meta.turma || meta.solicitante || meta.responsavel || meta.extra) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                      {meta.turma && (
+                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-200">
+                          <GraduationCap className="h-2.5 w-2.5 text-accent" />
+                          {meta.turma}
+                        </span>
+                      )}
+                      {meta.solicitante && (
+                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-300">
+                          <User className="h-2.5 w-2.5 text-slate-400" />
+                          {meta.solicitante}
+                        </span>
+                      )}
+                      {meta.responsavel && (
+                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-ink-900 px-1.5 py-0.5 text-slate-400">
+                          <Building2 className="h-2.5 w-2.5 text-slate-500" />
+                          {meta.responsavel}
+                        </span>
+                      )}
+                      {meta.extra && (
+                        <p className="w-full text-[11px] text-slate-400">{meta.extra}</p>
+                      )}
+                    </div>
+                  )}
 
                   {tags.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
@@ -464,7 +564,7 @@ export function RoomDetailDrawer({
                     </div>
                   )}
 
-                  {ev.requiresTiPrep && (
+                  {isTiPrep && (
                     <div className="mt-2.5 flex items-center justify-between gap-2">
                       {ev.prepStatus === 'PENDING' ? (
                         <button

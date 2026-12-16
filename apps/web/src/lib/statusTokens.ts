@@ -25,8 +25,8 @@ export interface StatusPresentation {
  */
 export const STATUS_PRESENTATION: Record<TechnicianStatus, StatusPresentation> = {
   AVAILABLE: {
-    label: 'Livre na Base',
-    shortLabel: 'Livre',
+    label: 'Livre - apoio',
+    shortLabel: 'Livre - apoio',
     glyph: '●',
     colorHex: THEME_HEX.ok,
   },

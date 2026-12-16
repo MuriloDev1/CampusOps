@@ -5,6 +5,7 @@ import type { CorsOriginOption } from '../config/env.js';
 import {
   WS_EVENTS,
   type ClientToServerEvents,
+  type KnowledgeEntryDTO,
   type ScheduleEventDTO,
   type ServerToClientEvents,
   type ShiftHandoffDTO,
@@ -21,6 +22,11 @@ export interface RealtimeHub {
   emitHandoffUpdated: (handoff: ShiftHandoffDTO) => void;
   emitScheduleUpdated: (event: ScheduleEventDTO) => void;
   emitScheduleSynced: (count: number, syncedAt?: string) => void;
+  emitKnowledgeUpdated: (
+    action: 'created' | 'updated' | 'deleted',
+    id: string,
+    entry?: KnowledgeEntryDTO,
+  ) => void;
   close: () => Promise<void>;
 }
 
@@ -84,6 +90,9 @@ export function createRealtimeHub(
     },
     emitScheduleSynced(count, syncedAt = new Date().toISOString()) {
       io.emit(WS_EVENTS.SCHEDULE_SYNCED, { count, syncedAt });
+    },
+    emitKnowledgeUpdated(action, id, entry) {
+      io.emit(WS_EVENTS.KNOWLEDGE_UPDATED, { action, id, entry });
     },
     async close() {
       await new Promise<void>((resolve) => {

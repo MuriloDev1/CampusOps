@@ -2,11 +2,15 @@ import type {
   AppStateDTO,
   AvatarConfig,
   CreateHandoffPayload,
+  CreateKnowledgePayload,
+  KnowledgeCategory,
+  KnowledgeEntryDTO,
   ScheduleEventDTO,
   ScheduleSyncStatusDTO,
   ShiftHandoffDTO,
   TechnicianStatus,
   UpdateHandoffPayload,
+  UpdateKnowledgePayload,
   UpdateSchedulePrepPayload,
   UserDTO,
 } from '@campusops/shared';
@@ -57,12 +61,19 @@ export class ApiRequestError extends Error {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const hasBody = init?.body !== undefined && init?.body !== null;
+  const headers: Record<string, string> = {
+    ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+    ...(init?.headers instanceof Headers
+      ? Object.fromEntries(init.headers.entries())
+      : Array.isArray(init?.headers)
+        ? Object.fromEntries(init.headers)
+        : (init?.headers ?? {})),
+  };
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
 
   const text = await response.text();
@@ -156,6 +167,10 @@ export function updateSchedulePrep(
   );
 }
 
+export function fetchSchedulesByDay(day: 'today' | 'tomorrow'): Promise<ScheduleEventDTO[]> {
+  return requestJson<ScheduleEventDTO[]>(`/api/schedules?day=${encodeURIComponent(day)}`);
+}
+
 export function fetchScheduleSyncStatus(): Promise<ScheduleSyncStatusDTO> {
   return requestJson<ScheduleSyncStatusDTO>('/api/schedules/sync-status');
 }
@@ -172,5 +187,43 @@ export function triggerScheduleSync(): Promise<{
   return requestJson('/api/schedules/sync', {
     method: 'POST',
     body: JSON.stringify({}),
+  });
+}
+
+export function fetchKnowledgeEntries(params?: {
+  q?: string;
+  category?: KnowledgeCategory;
+  roomId?: string;
+}): Promise<KnowledgeEntryDTO[]> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.category) qs.set('category', params.category);
+  if (params?.roomId) qs.set('roomId', params.roomId);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson<KnowledgeEntryDTO[]>(`/api/knowledge${suffix}`);
+}
+
+export function createKnowledgeEntry(
+  payload: CreateKnowledgePayload,
+): Promise<KnowledgeEntryDTO> {
+  return requestJson<KnowledgeEntryDTO>('/api/knowledge', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateKnowledgeEntry(
+  id: string,
+  payload: UpdateKnowledgePayload,
+): Promise<KnowledgeEntryDTO> {
+  return requestJson<KnowledgeEntryDTO>(`/api/knowledge/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteKnowledgeEntry(id: string): Promise<{ deleted: true; id: string }> {
+  return requestJson<{ deleted: true; id: string }>(`/api/knowledge/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   });
 }

@@ -4,20 +4,27 @@ import {
   type AppStateDTO,
   type AvatarConfig,
   type CreateHandoffPayload,
+  type CreateKnowledgePayload,
   type FloorWithRoomsDTO,
+  type KnowledgeEntryDTO,
   type ScheduleEventDTO,
   type ScheduleSyncStatusDTO,
   type ShiftHandoffDTO,
   type TechnicianStatus,
+  type UpdateKnowledgePayload,
   type UserDTO,
   type UserSummaryDTO,
 } from '@campusops/shared';
 import {
+  createKnowledgeEntry,
   createShiftHandoff,
+  deleteKnowledgeEntry,
   fetchAppState,
+  fetchKnowledgeEntries,
   fetchScheduleSyncStatus,
   moveTechnicianLocation,
   triggerScheduleSync,
+  updateKnowledgeEntry,
   updateSchedulePrep,
   updateShiftHandoff,
   updateTechnicianAvatar,
@@ -212,6 +219,7 @@ export function useCampusOpsState() {
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('reconnecting');
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => Date.now());
   const [scheduleSyncStatus, setScheduleSyncStatus] = useState<ScheduleSyncStatusDTO | null>(null);
+  const [knowledgeEntries, setKnowledgeEntries] = useState<KnowledgeEntryDTO[]>([]);
   const [activeFloorNumber, setActiveFloorNumber] = useState<number>(1);
   const [activeUserId, setActiveUserIdState] = useState<string | null>(() => {
     try {
@@ -276,13 +284,17 @@ export function useCampusOpsState() {
   const refreshState = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [snapshot, syncStatus] = await Promise.all([
+      const [snapshot, syncStatus, knowledge] = await Promise.all([
         fetchAppState(),
         fetchScheduleSyncStatus().catch(() => null),
+        fetchKnowledgeEntries().catch(() => null),
       ]);
       setState(snapshot);
       if (syncStatus) {
         setScheduleSyncStatus(syncStatus);
+      }
+      if (knowledge) {
+        setKnowledgeEntries(knowledge);
       }
       setLastSyncedAt(Date.now());
       setError(null);
@@ -375,6 +387,23 @@ export function useCampusOpsState() {
     socket.on(WS_EVENTS.SCHEDULE_SYNCED, () => {
       setLastSyncedAt(Date.now());
       void refreshState(true);
+    });
+
+    socket.on(WS_EVENTS.KNOWLEDGE_UPDATED, ({ action, entry, id }) => {
+      setLastSyncedAt(Date.now());
+      setKnowledgeEntries((prev) => {
+        if (action === 'deleted') {
+          return prev.filter((item) => item.id !== id);
+        }
+        if (!entry) return prev;
+        const exists = prev.some((item) => item.id === entry.id);
+        const next = exists
+          ? prev.map((item) => (item.id === entry.id ? entry : item))
+          : [entry, ...prev];
+        return next.sort(
+          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+        );
+      });
     });
 
     return () => {
@@ -664,6 +693,69 @@ export function useCampusOpsState() {
     }
   }, [refreshState, showToast]);
 
+  const createKnowledge = useCallback(
+    async (input: Omit<CreateKnowledgePayload, 'userId'>) => {
+      if (!activeUser) return null;
+      setBusyAction('knowledge:save');
+      try {
+        const created = await createKnowledgeEntry({ ...input, userId: activeUser.id });
+        setKnowledgeEntries((prev) => [
+          created,
+          ...prev.filter((item) => item.id !== created.id),
+        ]);
+        showToast('success', `Guia "${created.title}" publicado`);
+        return created;
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : 'Erro ao salvar guia.');
+        return null;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [activeUser, showToast],
+  );
+
+  const editKnowledge = useCallback(
+    async (id: string, input: Omit<UpdateKnowledgePayload, 'userId'>) => {
+      if (!activeUser) return null;
+      setBusyAction(`knowledge:${id}`);
+      try {
+        const updated = await updateKnowledgeEntry(id, { ...input, userId: activeUser.id });
+        setKnowledgeEntries((prev) =>
+          [updated, ...prev.filter((item) => item.id !== updated.id)].sort(
+            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+          ),
+        );
+        showToast('success', 'Guia atualizado');
+        return updated;
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : 'Erro ao atualizar guia.');
+        return null;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [activeUser, showToast],
+  );
+
+  const removeKnowledge = useCallback(
+    async (id: string) => {
+      setBusyAction(`knowledge:${id}`);
+      try {
+        await deleteKnowledgeEntry(id);
+        setKnowledgeEntries((prev) => prev.filter((item) => item.id !== id));
+        showToast('info', 'Guia removido');
+        return true;
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : 'Erro ao remover guia.');
+        return false;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [showToast],
+  );
+
   return {
     state,
     loading,
@@ -671,6 +763,7 @@ export function useCampusOpsState() {
     connectionStatus,
     lastSyncedAt,
     scheduleSyncStatus,
+    knowledgeEntries,
     activeFloorNumber,
     setActiveFloorNumber,
     activeFloor,
@@ -693,5 +786,8 @@ export function useCampusOpsState() {
     assumeSchedule,
     completeSchedule,
     syncSchedulesNow,
+    createKnowledge,
+    editKnowledge,
+    removeKnowledge,
   };
 }

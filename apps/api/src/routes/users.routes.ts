@@ -1,7 +1,12 @@
 import { Prisma, TechnicianStatus, type PrismaClient } from '@prisma/client';
 import {
+  AVATAR_ACCESSORIES,
+  AVATAR_FACIAL_HAIR_STYLES,
+  AVATAR_HAIR_STYLES,
+  AVATAR_HAND_ITEMS,
   HEX_COLOR_REGEX,
   MAX_STATUS_BUBBLE_LENGTH,
+  normalizeAvatarConfig,
   type AvatarConfig,
   type UserDTO,
 } from '@campusops/shared';
@@ -18,13 +23,59 @@ const hexColorSchema = z
   .regex(HEX_COLOR_REGEX, 'Cor deve estar no formato hexadecimal #RRGGBB')
   .transform((val) => val.toUpperCase());
 
-const avatarConfigSchema = z.object({
-  skinTone: hexColorSchema,
-  shirtColor: hexColorSchema,
-  hairStyle: z.enum(['short', 'ponytail', 'curly', 'cap', 'bald']),
-  hairColor: hexColorSchema,
-  glasses: z.boolean(),
-});
+const hairStyleSchema = z
+  .string()
+  .trim()
+  .transform((val) => val.toUpperCase())
+  .refine(
+    (val) => (AVATAR_HAIR_STYLES as readonly string[]).includes(val),
+    'Estilo de cabelo inválido',
+  );
+
+const facialHairSchema = z
+  .string()
+  .trim()
+  .transform((val) => val.toUpperCase())
+  .refine(
+    (val) => (AVATAR_FACIAL_HAIR_STYLES as readonly string[]).includes(val),
+    'Estilo de barba inválido',
+  );
+
+const accessorySchema = z
+  .string()
+  .trim()
+  .transform((val) => val.toUpperCase())
+  .refine(
+    (val) => (AVATAR_ACCESSORIES as readonly string[]).includes(val),
+    'Acessório inválido',
+  );
+
+const handItemSchema = z
+  .string()
+  .trim()
+  .transform((val) => {
+    const up = val.toUpperCase();
+    return up === 'CABLES' ? 'CABLE' : up;
+  })
+  .refine(
+    (val) => (AVATAR_HAND_ITEMS as readonly string[]).includes(val),
+    'Item na mão inválido',
+  );
+
+const avatarConfigSchema = z
+  .object({
+    skinTone: hexColorSchema,
+    shirtColor: hexColorSchema,
+    hairStyle: hairStyleSchema,
+    hairColor: hexColorSchema,
+    capColor: hexColorSchema.optional(),
+    glasses: z.boolean().optional(),
+    hasGlasses: z.boolean().optional(),
+    facialHair: facialHairSchema.optional(),
+    accessory: accessorySchema.optional(),
+    handItem: handItemSchema.optional(),
+  })
+  .transform((raw) => normalizeAvatarConfig(raw, raw.shirtColor));
 
 const updateAvatarBodySchema = z.union([
   z.object({ avatarConfig: avatarConfigSchema }).transform((data) => data.avatarConfig),

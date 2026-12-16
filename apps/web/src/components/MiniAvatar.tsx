@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { buildDefaultAvatarConfig, type AvatarConfig } from '@campusops/shared';
+import { normalizeAvatarConfig, type AvatarConfig } from '@campusops/shared';
 import { renderAvatarPreviewToCanvas } from '../pixi/AvatarRenderer.js';
 
 interface MiniAvatarProps {
@@ -22,7 +22,7 @@ export function MiniAvatar({
   title,
 }: MiniAvatarProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const resolved = config ?? buildDefaultAvatarConfig(fallbackColor);
+  const resolved = normalizeAvatarConfig(config, fallbackColor);
 
   useEffect(() => {
     const target = canvasRef.current;
@@ -63,7 +63,11 @@ export function MiniAvatar({
     resolved.shirtColor,
     resolved.hairStyle,
     resolved.hairColor,
+    resolved.capColor,
     resolved.glasses,
+    resolved.facialHair,
+    resolved.accessory,
+    resolved.handItem,
     cropHead,
   ]);
 

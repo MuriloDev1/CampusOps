@@ -6,7 +6,54 @@ import {
   extractTiPrepKeywords,
   matchRoomFromRawName,
   parseCentroApoioPayload,
+  type ParsedScheduleItem,
 } from '../services/centroapoio-parser.service.js';
+
+function formatPortalDateParam(date: Date): string {
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(date.getFullYear());
+  return encodeURIComponent(`${dd}/${mm}/${yyyy}`);
+}
+
+function resolveSyncTargetUrls(sourceUrl: string, referenceDate: Date): string[] {
+  try {
+    const parsed = new URL(sourceUrl);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    if (cleanPath === '' || cleanPath === '/default.asp') {
+      const base = `${parsed.protocol}//${parsed.host}`;
+      const tomorrow = new Date(
+        referenceDate.getFullYear(),
+        referenceDate.getMonth(),
+        referenceDate.getDate() + 1,
+      );
+      const dates = [referenceDate, tomorrow];
+      const urls: string[] = [];
+      for (const d of dates) {
+        const ydata = formatPortalDateParam(d);
+        urls.push(`${base}/salaspesq.asp?ydata=${ydata}`);
+        urls.push(`${base}/audvisu_pesq.asp?unidade=A&ydata=${ydata}`);
+      }
+      return urls;
+    }
+  } catch {
+    // fallback para URL literal
+  }
+  return [sourceUrl];
+}
+
+async function decodeResponseBody(response: Response): Promise<string> {
+  const buffer = await response.arrayBuffer();
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  if (contentType.includes('iso-8859-1') || contentType.includes('latin1')) {
+    return new TextDecoder('iso-8859-1').decode(buffer);
+  }
+  const utf8Text = new TextDecoder('utf-8').decode(buffer);
+  if (/charset\s*=\s*['"]?iso-8859-1/i.test(utf8Text.slice(0, 1024))) {
+    return new TextDecoder('iso-8859-1').decode(buffer);
+  }
+  return utf8Text;
+}
 
 export interface ScheduleSyncWorkerConfig {
   enabled: boolean;
@@ -141,21 +188,27 @@ export class ScheduleSyncWorker {
         headers.Cookie = this.config.cookie;
       }
 
-      const response = await fetch(this.config.sourceUrl, {
-        method: 'GET',
-        headers,
-        signal: AbortSignal.timeout(this.config.timeoutMs),
-      });
+      const targetUrls = resolveSyncTargetUrls(this.config.sourceUrl, referenceDate);
+      const parsedItems: ParsedScheduleItem[] = [];
 
-      if (!response.ok) {
-        throw new Error(
-          `Resposta HTTP ${response.status} (${response.statusText}) de ${this.config.sourceUrl}`,
-        );
+      for (const targetUrl of targetUrls) {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers,
+          signal: AbortSignal.timeout(this.config.timeoutMs),
+        });
+
+        if (!response.ok) {
+          throw new Error(
+            `Resposta HTTP ${response.status} (${response.statusText}) de ${targetUrl}`,
+          );
+        }
+
+        const contentType = response.headers.get('content-type');
+        const rawBody = await decodeResponseBody(response);
+        const items = parseCentroApoioPayload(rawBody, contentType, referenceDate);
+        parsedItems.push(...items);
       }
-
-      const contentType = response.headers.get('content-type');
-      const rawBody = await response.text();
-      const parsedItems = parseCentroApoioPayload(rawBody, contentType, referenceDate);
 
       if (parsedItems.length === 0) {
         const syncedAt = new Date().toISOString();

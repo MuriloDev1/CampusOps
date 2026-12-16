@@ -64,13 +64,36 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const HOUSEKEEPING_WELLNESS_PATTERNS: readonly RegExp[] = [
+  /(?<![a-z0-9])limpeza(?![a-z0-9])/,
+  /(?<![a-z0-9])bem[\s-]?estar(?![a-z0-9])/,
+  /(?<![a-z0-9])higienizacao(?![a-z0-9])/,
+  /(?<![a-z0-9])zeladoria(?![a-z0-9])/,
+  /(?<![a-z0-9])faxina(?![a-z0-9])/,
+  /(?<![a-z0-9])dedetizacao(?![a-z0-9])/,
+];
+
+/**
+ * Identifica agendamentos de limpeza/zeladoria ou departamento Bem-Estar,
+ * que devem aparecer no cronograma da sala sem disparar alerta ou fila de Preparo TI.
+ */
+export function isHousekeepingOrWellnessEvent(text: string): boolean {
+  const normalized = normalizeText(text);
+  if (!normalized) return false;
+  return HOUSEKEEPING_WELLNESS_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 /**
  * Identifica palavras-chave de preparo de TI (TI_PREP_KEYWORDS) no texto do agendamento,
- * ignorando acentuação e evitando falsos positivos em palavras curtas (ex.: "atividade" != "tv").
+ * ignorando acentuação, filtrando limpeza/Bem-Estar e evitando falsos positivos em palavras curtas.
  */
 export function extractTiPrepKeywords(text: string): string[] {
   const normalized = normalizeText(text);
   if (!normalized) return [];
+
+  if (isHousekeepingOrWellnessEvent(normalized)) {
+    return [];
+  }
 
   const matched: string[] = [];
   for (const keyword of TI_PREP_KEYWORDS) {
@@ -138,6 +161,23 @@ export function matchRoomFromRawName(
       (rawStripped === codeStripped || rawStripped === nameStripped)
     ) {
       return room.id;
+    }
+  }
+
+  // 2b. Correspondência por partes separadas por "/" (ex.: "E/Física" -> "Física", "E1.2/Júri" -> "Jüri")
+  if (roomNameRaw.includes('/')) {
+    const parts = roomNameRaw
+      .split('/')
+      .map((p) => stripRoomPrefixes(normalizeRoomToken(p)))
+      .filter((p) => p.length >= 2);
+    for (const part of parts) {
+      for (const room of rooms) {
+        const codeNorm = stripRoomPrefixes(normalizeRoomToken(room.code));
+        const nameNorm = stripRoomPrefixes(normalizeRoomToken(room.name));
+        if (part === codeNorm || part === nameNorm) {
+          return room.id;
+        }
+      }
     }
   }
 
@@ -451,8 +491,148 @@ function parseHtmlTableSchedules(html: string, referenceDate: Date): ParsedSched
   return results;
 }
 
+function extractDivTextById(blockHtml: string, id: string): string[] {
+  const regex = new RegExp(
+    `<div\\b[^>]*id\\s*=\\s*['"]${escapeRegExp(id)}['"][^>]*>([\\s\\S]*?)<\\/div>`,
+    'gi',
+  );
+  const values: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(blockHtml)) !== null) {
+    values.push(stripHtmlTags(m[1] ?? ''));
+  }
+  return values;
+}
+
+function splitPortalEventText(
+  rawEvent: string,
+  extraMeta?: string,
+): { title: string; description: string } {
+  // Remove o carimbo técnico "(cad. por: ...)" em qualquer posição para não poluir o card
+  const cleaned = rawEvent
+    .replace(/\(cad\.\s*por:[^)]*\)?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Extrai o texto completo após "EVENTO:" como título principal em destaque
+  const eventoMatch = /EVENTO:\s*([\s\S]+)$/i.exec(cleaned);
+  const beforeEvento = eventoMatch
+    ? cleaned.slice(0, eventoMatch.index).replace(/[-–—\s]+$/, '').trim()
+    : '';
+  const title = (eventoMatch?.[1] ?? cleaned).replace(/\s+/g, ' ').trim() || 'Agendamento';
+
+  const descParts = [beforeEvento, extraMeta?.trim()].filter(
+    (p): p is string => Boolean(p && p.length > 0),
+  );
+  const description = descParts.length > 0 ? descParts.join(' · ') : title;
+  return { title, description };
+}
+
+function parseReferenceDateFromPortalHeader(html: string, fallbackDate: Date): Date {
+  const m = /DATA:\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(stripHtmlTags(html));
+  if (!m) return fallbackDate;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 2000) {
+    return new Date(year, month - 1, day, 0, 0, 0, 0);
+  }
+  return fallbackDate;
+}
+
 /**
- * Faz o parsing do payload retornado por centroapoio.com.br (JSON ou HTML de tabela),
+ * Faz parsing dos blocos reais `<div id="aud0">` retornados por:
+ * - `salaspesq.asp?ydata=DD/MM/YYYY` (`#recrecurso`, `#rechora`, `#recevento`, `#recreg`)
+ * - `audvisu_pesq.asp?unidade=A&ydata=DD/MM/YYYY` (`#audreg`, `#audhora`, `#audresp`, `#audevento`)
+ */
+function parseCentroApoioDivBlocks(html: string, fallbackDate: Date): ParsedScheduleItem[] {
+  const effectiveDate = parseReferenceDateFromPortalHeader(html, fallbackDate);
+  const dateKey = formatIsoDateLocal(effectiveDate);
+  const results: ParsedScheduleItem[] = [];
+
+  // Divide por cada bloco `<div id="aud0">` (o HTML legado pode conter `</%>` e divs aninhadas)
+  const blockSegments = html.split(/<div\b[^>]*id\s*=\s*['"]aud0['"][^>]*>/i).slice(1);
+
+  for (const segment of blockSegments) {
+    // 1. Formato Salas Centro (`salaspesq.asp`)
+    const salaVals = extractDivTextById(segment, 'recrecurso');
+    if (salaVals.length > 0) {
+      const roomNameRaw = salaVals[0]?.trim() ?? '';
+      const horas = extractDivTextById(segment, 'rechora');
+      const eventos = extractDivTextById(segment, 'recevento');
+      const regs = extractDivTextById(segment, 'recreg');
+
+      if (!roomNameRaw || horas.length < 2) continue;
+      const timeRange = parseTimeRangeFromText(`${horas[0]} - ${horas[1]}`, effectiveDate);
+      if (!timeRange) continue;
+
+      const { title, description } = splitPortalEventText(eventos[0] ?? 'Reserva de sala');
+      const regId = regs[0]?.replace(/\D+/g, '') ?? '';
+      const externalId = regId
+        ? `centroapoio-sala-${dateKey}-${regId}`
+        : buildDeterministicExternalId({
+            source: 'centroapoio',
+            dateKey,
+            startsAt: timeRange.startsAt,
+            endsAt: timeRange.endsAt,
+            roomNameRaw,
+            title,
+          });
+
+      results.push({
+        externalId,
+        title,
+        description,
+        roomNameRaw,
+        startsAt: timeRange.startsAt,
+        endsAt: timeRange.endsAt,
+        source: 'centroapoio',
+      });
+      continue;
+    }
+
+    // 2. Formato Auditório (`audvisu_pesq.asp`)
+    const audEventos = extractDivTextById(segment, 'audevento');
+    if (audEventos.length > 0) {
+      const regs = extractDivTextById(segment, 'audreg');
+      const horas = extractDivTextById(segment, 'audhora');
+      const resps = extractDivTextById(segment, 'audresp');
+
+      if (horas.length < 2) continue;
+      const timeRange = parseTimeRangeFromText(`${horas[0]} - ${horas[1]}`, effectiveDate);
+      if (!timeRange) continue;
+
+      const respLabel = resps[0] ? `Resp.: ${resps[0]}` : undefined;
+      const { title, description } = splitPortalEventText(audEventos[0] ?? 'Evento Auditório', respLabel);
+      const regId = regs[0]?.replace(/\D+/g, '') ?? '';
+      const externalId = regId
+        ? `centroapoio-aud-${dateKey}-${regId}`
+        : buildDeterministicExternalId({
+            source: 'centroapoio-aud',
+            dateKey,
+            startsAt: timeRange.startsAt,
+            endsAt: timeRange.endsAt,
+            roomNameRaw: 'AUDITÓRIO',
+            title,
+          });
+
+      results.push({
+        externalId,
+        title,
+        description,
+        roomNameRaw: 'AUDITÓRIO',
+        startsAt: timeRange.startsAt,
+        endsAt: timeRange.endsAt,
+        source: 'centroapoio',
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Faz o parsing do payload retornado por centroapoio.com.br (JSON, divs legadas ASP ou HTML de tabela),
  * retornando eventos estruturados prontos para upsert idempotente.
  */
 export function parseCentroApoioPayload(
@@ -474,6 +654,12 @@ export function parseCentroApoioPayload(
     } catch {
       // Se não for JSON válido, tenta seguir como HTML
     }
+  }
+
+  // Primeiro tenta o formato real de blocos `<div id="aud0">` de `salaspesq.asp` e `audvisu_pesq.asp`
+  const portalDivItems = parseCentroApoioDivBlocks(trimmed, referenceDate);
+  if (portalDivItems.length > 0) {
+    return portalDivItems;
   }
 
   return parseHtmlTableSchedules(trimmed, referenceDate);

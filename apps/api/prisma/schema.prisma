@@ -50,6 +50,13 @@ enum PrepStatus {
   DONE
 }
 
+enum KnowledgeCategory {
+  FORMATTING
+  TROUBLESHOOTING
+  ROOM_SETUP
+  NETWORK_INFRA
+}
+
 // ============================================================================
 // Models
 // ============================================================================
@@ -91,9 +98,10 @@ model Room {
   // Coordenadas relativas livres [{ x, y }] para movimentação em 1 clique
   spawnOffsets  Json
 
-  users          User[]
-  handoffs       ShiftHandoff[]
-  scheduleEvents ScheduleEvent[]
+  users            User[]
+  handoffs         ShiftHandoff[]
+  scheduleEvents   ScheduleEvent[]
+  knowledgeEntries KnowledgeEntry[]
 
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -117,10 +125,12 @@ model User {
   currentRoom    Room?            @relation(fields: [currentRoomId], references: [id], onDelete: SetNull)
   spawnSlotIndex Int              @default(0)
 
-  createdHandoffs  ShiftHandoff[]  @relation("HandoffCreatedBy")
-  assignedHandoffs ShiftHandoff[]  @relation("HandoffAssignedTo")
-  resolvedHandoffs ShiftHandoff[]  @relation("HandoffResolvedBy")
-  preparedEvents   ScheduleEvent[] @relation("SchedulePreparedBy")
+  createdHandoffs  ShiftHandoff[]   @relation("HandoffCreatedBy")
+  assignedHandoffs ShiftHandoff[]   @relation("HandoffAssignedTo")
+  resolvedHandoffs ShiftHandoff[]   @relation("HandoffResolvedBy")
+  preparedEvents   ScheduleEvent[]  @relation("SchedulePreparedBy")
+  createdKnowledge KnowledgeEntry[] @relation("KnowledgeCreatedBy")
+  updatedKnowledge KnowledgeEntry[] @relation("KnowledgeUpdatedBy")
 
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
@@ -184,4 +194,28 @@ model ScheduleEvent {
   @@index([startsAt])
   @@index([roomId])
   @@index([prepStatus])
+}
+
+model KnowledgeEntry {
+  id             String            @id @default(uuid())
+  title          String
+  category       KnowledgeCategory @default(TROUBLESHOOTING)
+  problemSummary String
+  steps          Json
+  tags           Json
+
+  roomId         String?
+  room           Room?             @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  createdById    String
+  createdBy      User              @relation("KnowledgeCreatedBy", fields: [createdById], references: [id])
+
+  updatedById    String?
+  updatedBy      User?             @relation("KnowledgeUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([category])
+  @@index([roomId])
 }

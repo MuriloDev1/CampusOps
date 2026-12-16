@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   ChevronDown,
   Monitor,
   Palette,
@@ -21,6 +22,7 @@ interface TopBarProps {
   onSelectUser: (userId: string) => void;
   connectionStatus: ConnectionStatus;
   onOpenAvatarModal: () => void;
+  onOpenKnowledge?: () => void;
   onOpenKiosk: () => void;
   onRefresh: () => void;
 }
@@ -31,6 +33,7 @@ export function TopBar({
   onSelectUser,
   connectionStatus,
   onOpenAvatarModal,
+  onOpenKnowledge,
   onOpenKiosk,
   onRefresh,
 }: TopBarProps) {
@@ -78,8 +81,20 @@ export function TopBar({
           </div>
         </div>
 
-        {/* Direita: Indicador de conexão + Menu de Perfil */}
+        {/* Direita: Manual TI + Indicador de conexão + Menu de Perfil */}
         <div className="flex shrink-0 items-center gap-2">
+          {onOpenKnowledge && (
+            <button
+              type="button"
+              onClick={onOpenKnowledge}
+              className="btn-hard inline-flex items-center gap-1.5 border-2 border-accent/70 bg-ink-900 px-2.5 py-1 text-xs font-bold text-accent transition hover:border-accent hover:bg-accent hover:text-ink-950"
+              title="Abrir Assistente TI e Base de Conhecimento"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span>Manual TI</span>
+            </button>
+          )}
+
           {/* Indicador de conexão (substitui botão refresh solto) */}
           <div
             className={`inline-flex items-center gap-1.5 rounded-[3px] border-2 px-2 py-1 text-[11px] font-semibold ${
@@ -160,6 +175,21 @@ export function TopBar({
                     <Palette className="h-4 w-4 text-accent" />
                     Meu Avatar
                   </button>
+
+                  {onOpenKnowledge && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenKnowledge();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-[3px] px-2.5 py-2 text-left text-xs font-semibold text-slate-100 transition hover:bg-ink-800 hover:text-accent"
+                    >
+                      <BookOpen className="h-4 w-4 text-accent" />
+                      Manual / Assistente TI
+                    </button>
+                  )}
 
                   <button
                     type="button"

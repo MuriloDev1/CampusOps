@@ -1,12 +1,11 @@
 import type { Prisma } from '@prisma/client';
 import {
-  AVATAR_HAIR_STYLES,
-  HEX_COLOR_REGEX,
-  buildDefaultAvatarConfig,
+  normalizeAvatarConfig,
   type AvatarConfig,
   type FloorWithRoomsDTO,
-  type HairStyle,
   type HandoffStatus,
+  type KnowledgeCategory,
+  type KnowledgeEntryDTO,
   type PrepStatus,
   type RoomDTO,
   type RoomEquipment,
@@ -89,6 +88,18 @@ export const SCHEDULE_INCLUDE = {
   },
 } satisfies Prisma.ScheduleEventInclude;
 
+export const KNOWLEDGE_INCLUDE = {
+  room: {
+    select: ROOM_SUMMARY_SELECT,
+  },
+  createdBy: {
+    select: USER_BADGE_SELECT,
+  },
+  updatedBy: {
+    select: USER_BADGE_SELECT,
+  },
+} satisfies Prisma.KnowledgeEntryInclude;
+
 export const FLOOR_WITH_ROOMS_INCLUDE = {
   rooms: {
     orderBy: { code: 'asc' as const },
@@ -115,6 +126,10 @@ export type PrismaHandoffWithRelations = Prisma.ShiftHandoffGetPayload<{
 
 export type PrismaScheduleWithRelations = Prisma.ScheduleEventGetPayload<{
   include: typeof SCHEDULE_INCLUDE;
+}>;
+
+export type PrismaKnowledgeWithRelations = Prisma.KnowledgeEntryGetPayload<{
+  include: typeof KNOWLEDGE_INCLUDE;
 }>;
 
 export type PrismaFloorWithRooms = Prisma.FloorGetPayload<{
@@ -150,39 +165,7 @@ export function resolveAvatarConfig(
   raw: Prisma.JsonValue | null | undefined,
   avatarColor: string,
 ): AvatarConfig {
-  const fallback = buildDefaultAvatarConfig(avatarColor);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return fallback;
-  }
-
-  const obj = raw as Record<string, unknown>;
-  const skinTone =
-    typeof obj.skinTone === 'string' && HEX_COLOR_REGEX.test(obj.skinTone)
-      ? obj.skinTone.toUpperCase()
-      : fallback.skinTone;
-  const shirtColor =
-    typeof obj.shirtColor === 'string' && HEX_COLOR_REGEX.test(obj.shirtColor)
-      ? obj.shirtColor.toUpperCase()
-      : fallback.shirtColor;
-  const hairStyle =
-    typeof obj.hairStyle === 'string' &&
-    (AVATAR_HAIR_STYLES as readonly string[]).includes(obj.hairStyle)
-      ? (obj.hairStyle as HairStyle)
-      : fallback.hairStyle;
-  const hairColor =
-    typeof obj.hairColor === 'string' && HEX_COLOR_REGEX.test(obj.hairColor)
-      ? obj.hairColor.toUpperCase()
-      : fallback.hairColor;
-  const glasses = typeof obj.glasses === 'boolean' ? obj.glasses : fallback.glasses;
-
-  // Ignora silenciosamente campos legados como `handItem` presentes em registros antigos do banco
-  return {
-    skinTone,
-    shirtColor,
-    hairStyle,
-    hairColor,
-    glasses,
-  };
+  return normalizeAvatarConfig(raw, avatarColor);
 }
 
 export function toUserSummaryDTO(user: PrismaUserSummary): UserSummaryDTO {
@@ -304,6 +287,54 @@ export function toScheduleEventDTO(event: PrismaScheduleWithRelations): Schedule
           avatarColor: event.preparedBy.avatarColor,
         }
       : null,
+  };
+}
+
+export function parseStringArrayJson(value: Prisma.JsonValue): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+export function toKnowledgeEntryDTO(entry: PrismaKnowledgeWithRelations): KnowledgeEntryDTO {
+  return {
+    id: entry.id,
+    title: entry.title,
+    category: entry.category as KnowledgeCategory,
+    problemSummary: entry.problemSummary,
+    steps: parseStringArrayJson(entry.steps),
+    tags: parseStringArrayJson(entry.tags),
+    roomId: entry.roomId,
+    room: entry.room
+      ? {
+          id: entry.room.id,
+          code: entry.room.code,
+          name: entry.room.name,
+          floorId: entry.room.floorId,
+        }
+      : null,
+    createdById: entry.createdById,
+    createdBy: entry.createdBy
+      ? {
+          id: entry.createdBy.id,
+          name: entry.createdBy.name,
+          username: entry.createdBy.username,
+          avatarColor: entry.createdBy.avatarColor,
+        }
+      : undefined,
+    updatedById: entry.updatedById,
+    updatedBy: entry.updatedBy
+      ? {
+          id: entry.updatedBy.id,
+          name: entry.updatedBy.name,
+          username: entry.updatedBy.username,
+          avatarColor: entry.updatedBy.avatarColor,
+        }
+      : null,
+    createdAt: entry.createdAt.toISOString(),
+    updatedAt: entry.updatedAt.toISOString(),
   };
 }
 

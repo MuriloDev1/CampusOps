@@ -1,24 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Cable,
   Check,
+  Coffee,
+  Dices,
   Glasses,
   HardHat,
+  Headphones,
+  Laptop,
   RotateCcw,
   RotateCw,
   Save,
   Sparkles,
+  Tablet,
   User,
   Wind,
   X,
 } from 'lucide-react';
 import {
+  AVATAR_ACCESSORIES,
+  AVATAR_ACCESSORY_LABELS,
+  AVATAR_CAP_COLORS,
+  AVATAR_FACIAL_HAIR_LABELS,
+  AVATAR_FACIAL_HAIR_STYLES,
   AVATAR_HAIR_COLORS,
   AVATAR_HAIR_STYLES,
   AVATAR_HAIR_STYLE_LABELS,
+  AVATAR_HAND_ITEMS,
+  AVATAR_HAND_ITEM_LABELS,
   AVATAR_SHIRT_COLORS,
   AVATAR_SKIN_TONES,
-  buildDefaultAvatarConfig,
+  normalizeAvatarConfig,
+  type AvatarAccessory,
   type AvatarConfig,
+  type AvatarHandItem,
   type HairStyle,
   type UserDTO,
 } from '@campusops/shared';
@@ -45,10 +60,30 @@ interface AvatarCustomizerModalProps {
 }
 
 function HairStyleIcon({ style }: { style: HairStyle }) {
-  if (style === 'cap') return <HardHat className="h-4 w-4" />;
-  if (style === 'curly') return <Sparkles className="h-4 w-4" />;
-  if (style === 'ponytail') return <Wind className="h-4 w-4" />;
-  return <User className="h-4 w-4" />;
+  if (style === 'CAP') return <HardHat className="h-3.5 w-3.5 shrink-0" />;
+  if (style === 'CURLY' || style === 'AFRO') return <Sparkles className="h-3.5 w-3.5 shrink-0" />;
+  if (style === 'PONYTAIL' || style === 'LONG' || style === 'MEDIUM' || style === 'BUN') {
+    return <Wind className="h-3.5 w-3.5 shrink-0" />;
+  }
+  return <User className="h-3.5 w-3.5 shrink-0" />;
+}
+
+function AccessoryIcon({ accessory }: { accessory: AvatarAccessory }) {
+  if (accessory === 'GLASSES') return <Glasses className="h-3.5 w-3.5 shrink-0" />;
+  if (accessory === 'HEADSET') return <Headphones className="h-3.5 w-3.5 shrink-0" />;
+  if (accessory === 'BEANIE') return <HardHat className="h-3.5 w-3.5 shrink-0" />;
+  return <X className="h-3.5 w-3.5 shrink-0 opacity-60" />;
+}
+
+function HandItemIcon({ item }: { item: AvatarHandItem }) {
+  if (item === 'COFFEE') return <Coffee className="h-3.5 w-3.5 shrink-0" />;
+  if (item === 'LAPTOP') return <Laptop className="h-3.5 w-3.5 shrink-0" />;
+  if (item === 'CABLE') return <Cable className="h-3.5 w-3.5 shrink-0" />;
+  return <Tablet className="h-3.5 w-3.5 shrink-0" />;
+}
+
+function pickRandom<T>(items: readonly T[]): T {
+  return items[Math.floor(Math.random() * items.length)]!;
 }
 
 export function AvatarCustomizerModal({
@@ -59,7 +94,7 @@ export function AvatarCustomizerModal({
   onSave,
 }: AvatarCustomizerModalProps) {
   const [draft, setDraft] = useState<AvatarConfig>(() =>
-    activeUser?.avatarConfig ?? buildDefaultAvatarConfig(activeUser?.avatarColor),
+    normalizeAvatarConfig(activeUser?.avatarConfig, activeUser?.avatarColor),
   );
   const [directionIndex, setDirectionIndex] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -67,9 +102,7 @@ export function AvatarCustomizerModal({
   // Reinicia rascunho sempre que abrir o modal ou trocar o técnico ativo
   useEffect(() => {
     if (open && activeUser) {
-      setDraft({
-        ...(activeUser.avatarConfig ?? buildDefaultAvatarConfig(activeUser.avatarColor)),
-      });
+      setDraft(normalizeAvatarConfig(activeUser.avatarConfig, activeUser.avatarColor));
       setDirectionIndex(0);
     }
   }, [open, activeUser]);
@@ -107,12 +140,36 @@ export function AvatarCustomizerModal({
     );
   };
 
+  const handleRandomize = () => {
+    const accessory = pickRandom(AVATAR_ACCESSORIES);
+    const shirtColor = pickRandom(AVATAR_SHIRT_COLORS).hex;
+    setDraft({
+      skinTone: pickRandom(AVATAR_SKIN_TONES).hex,
+      shirtColor,
+      hairStyle: pickRandom(AVATAR_HAIR_STYLES),
+      hairColor: pickRandom(AVATAR_HAIR_COLORS).hex,
+      capColor: pickRandom(AVATAR_CAP_COLORS).hex,
+      facialHair: pickRandom(AVATAR_FACIAL_HAIR_STYLES),
+      accessory,
+      glasses: accessory === 'GLASSES',
+      handItem: pickRandom(AVATAR_HAND_ITEMS),
+    });
+  };
+
   const handleSave = async () => {
-    const ok = await onSave(draft);
+    const normalized = normalizeAvatarConfig(draft, draft.shirtColor);
+    const ok = await onSave(normalized);
     if (ok) {
       onClose();
     }
   };
+
+  const activeAccessory = draft.accessory ?? (draft.glasses ? 'GLASSES' : 'NONE');
+  const activeFacialHair = draft.facialHair ?? 'NONE';
+  const activeHandItem = draft.handItem ?? 'TABLET';
+  const activeCapColor = draft.capColor ?? draft.shirtColor;
+  const showCapColorPicker = draft.hairStyle === 'CAP' || activeAccessory === 'BEANIE';
+  const hairColorEnabled = draft.hairStyle !== 'BALD' || activeFacialHair !== 'NONE';
 
   return (
     <div
@@ -124,11 +181,14 @@ export function AvatarCustomizerModal({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="panel-surface flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden">
+      <div className="panel-surface flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden">
         {/* Cabeçalho */}
         <div className="flex items-center justify-between border-b-2 border-line bg-ink-950 px-5 py-3.5">
           <div>
-            <h2 id="avatar-modal-title" className="font-display text-base font-bold text-white sm:text-lg">
+            <h2
+              id="avatar-modal-title"
+              className="font-display text-base font-bold text-white sm:text-lg"
+            >
               Meu Avatar
             </h2>
             <p className="text-xs text-slate-400">
@@ -150,20 +210,32 @@ export function AvatarCustomizerModal({
         {/* Conteúdo responsivo: Preview 4x + Seletores */}
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-12">
           {/* Coluna Esquerda: Preview Pixel Art Ampliado (4x) */}
-          <div className="panel-inset flex flex-col items-center justify-center p-5 md:col-span-5">
-            {/* Etiqueta preview acima do boneco */}
-            <div
-              className="mb-2 inline-flex items-center gap-1.5 rounded-[3px] border-2 bg-ink-950 px-3 py-1 text-xs font-bold text-white"
-              style={{ borderColor: draft.shirtColor }}
-            >
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: draft.shirtColor }}
-              />
-              {activeUser.name.split(' ')[0]}
+          <div className="panel-inset flex flex-col items-center justify-between gap-3 p-4 md:col-span-5">
+            {/* Topo do preview: Etiqueta + Botão Aleatório */}
+            <div className="flex w-full items-center justify-between gap-2">
+              <div
+                className="inline-flex items-center gap-1.5 rounded-[3px] border-2 bg-ink-950 px-2.5 py-1 text-xs font-bold text-white"
+                style={{ borderColor: draft.shirtColor }}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: draft.shirtColor }}
+                />
+                {activeUser.name.split(' ')[0]}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRandomize}
+                className="btn-hard inline-flex items-center gap-1.5 border-2 border-accent/70 bg-ink-900 px-2.5 py-1 text-xs font-bold text-accent transition hover:border-accent hover:bg-accent hover:text-ink-950"
+                title="Gerar combinação aleatória"
+              >
+                <Dices className="h-3.5 w-3.5" />
+                Aleatório
+              </button>
             </div>
 
-            {/* Palco isométrico com zoom 4x (256x256) e image-rendering: pixelated */}
+            {/* Palco isométrico com zoom 4x e image-rendering: pixelated */}
             <div className="relative flex h-56 w-56 items-center justify-center sm:h-64 sm:w-64">
               <svg
                 viewBox="0 0 120 60"
@@ -188,7 +260,7 @@ export function AvatarCustomizerModal({
             </div>
 
             {/* Botões de rotação do preview */}
-            <div className="mt-2 flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleRotate(-1)}
@@ -217,10 +289,10 @@ export function AvatarCustomizerModal({
           <div className="space-y-4 md:col-span-7">
             {/* 1. Cor da Camisa */}
             <div>
-              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
                 Cor da camisa
               </span>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {AVATAR_SHIRT_COLORS.map((swatch) => {
                   const selected = draft.shirtColor.toUpperCase() === swatch.hex.toUpperCase();
                   return (
@@ -228,7 +300,7 @@ export function AvatarCustomizerModal({
                       key={swatch.hex}
                       type="button"
                       onClick={() => setDraft((prev) => ({ ...prev, shirtColor: swatch.hex }))}
-                      className={`group flex items-center gap-2 rounded-[3px] border-2 px-2.5 py-1.5 text-xs font-semibold transition ${
+                      className={`group flex items-center gap-1.5 rounded-[3px] border-2 px-2 py-1 text-xs font-semibold transition ${
                         selected
                           ? 'border-accent bg-ink-800 text-white'
                           : 'border-line bg-ink-950 text-slate-300 hover:border-slate-500'
@@ -236,10 +308,10 @@ export function AvatarCustomizerModal({
                       title={swatch.label}
                     >
                       <span
-                        className="flex h-5 w-5 items-center justify-center rounded-full border border-white/30"
+                        className="flex h-4 w-4 items-center justify-center rounded-full border border-white/30"
                         style={{ backgroundColor: swatch.hex }}
                       >
-                        {selected && <Check className="h-3 w-3 text-white" />}
+                        {selected && <Check className="h-2.5 w-2.5 text-white" />}
                       </span>
                       <span>{swatch.label}</span>
                     </button>
@@ -250,7 +322,7 @@ export function AvatarCustomizerModal({
 
             {/* 2. Tom de Pele */}
             <div>
-              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
                 Tom de pele
               </span>
               <div className="flex flex-wrap gap-2">
@@ -261,7 +333,7 @@ export function AvatarCustomizerModal({
                       key={swatch.hex}
                       type="button"
                       onClick={() => setDraft((prev) => ({ ...prev, skinTone: swatch.hex }))}
-                      className={`flex flex-col items-center gap-1 rounded-[3px] border-2 px-3 py-2 transition ${
+                      className={`flex items-center gap-1.5 rounded-[3px] border-2 px-2.5 py-1.5 transition ${
                         selected
                           ? 'border-accent bg-ink-800 text-white'
                           : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500'
@@ -269,10 +341,10 @@ export function AvatarCustomizerModal({
                       title={swatch.label}
                     >
                       <span
-                        className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white/30"
+                        className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-white/30"
                         style={{ backgroundColor: swatch.hex }}
                       >
-                        {selected && <Check className="h-3.5 w-3.5 text-ink-950" />}
+                        {selected && <Check className="h-3 w-3 text-ink-950" />}
                       </span>
                       <span className="text-[11px] font-semibold">{swatch.label}</span>
                     </button>
@@ -281,12 +353,12 @@ export function AvatarCustomizerModal({
               </div>
             </div>
 
-            {/* 3. Estilo de Cabelo / Boné */}
+            {/* 3. Estilo de Cabelo (11 opções em grade compacta) */}
             <div>
-              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
-                Cabelo ou boné
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
+                Estilo de cabelo
               </span>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
                 {AVATAR_HAIR_STYLES.map((style) => {
                   const selected = draft.hairStyle === style;
                   return (
@@ -294,14 +366,14 @@ export function AvatarCustomizerModal({
                       key={style}
                       type="button"
                       onClick={() => setDraft((prev) => ({ ...prev, hairStyle: style }))}
-                      className={`flex flex-col items-center justify-center gap-1 rounded-[3px] border-2 px-2 py-2.5 text-center transition ${
+                      className={`flex items-center gap-1.5 rounded-[3px] border-2 px-2 py-1.5 text-left transition ${
                         selected
                           ? 'border-accent bg-ink-800 text-white'
                           : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
                       }`}
                     >
                       <HairStyleIcon style={style} />
-                      <span className="text-[11px] font-semibold leading-tight">
+                      <span className="truncate text-[11px] font-semibold">
                         {AVATAR_HAIR_STYLE_LABELS[style]}
                       </span>
                     </button>
@@ -310,10 +382,12 @@ export function AvatarCustomizerModal({
               </div>
             </div>
 
-            {/* 4. Cor do Cabelo / Boné */}
-            <div className={draft.hairStyle === 'bald' ? 'opacity-45' : ''}>
-              <span className="font-display mb-2 block text-xs font-bold text-slate-300">
-                {draft.hairStyle === 'cap' ? 'Cor do boné' : 'Cor do cabelo'}
+            {/* 4. Cor do Cabelo (e Barba) — 8 tons */}
+            <div className={!hairColorEnabled ? 'opacity-45' : ''}>
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
+                {draft.hairStyle === 'BALD' && activeFacialHair !== 'NONE'
+                  ? 'Cor da barba'
+                  : 'Cor do cabelo e barba'}
               </span>
               <div className="flex flex-wrap gap-2">
                 {AVATAR_HAIR_COLORS.map((swatch) => {
@@ -322,9 +396,9 @@ export function AvatarCustomizerModal({
                     <button
                       key={swatch.hex}
                       type="button"
-                      disabled={draft.hairStyle === 'bald'}
+                      disabled={!hairColorEnabled}
                       onClick={() => setDraft((prev) => ({ ...prev, hairColor: swatch.hex }))}
-                      className={`flex h-9 w-9 items-center justify-center rounded-[3px] border-2 transition disabled:cursor-not-allowed ${
+                      className={`flex h-8 w-8 items-center justify-center rounded-[3px] border-2 transition disabled:cursor-not-allowed ${
                         selected
                           ? 'scale-105 border-accent'
                           : 'border-line hover:border-slate-400'
@@ -341,33 +415,122 @@ export function AvatarCustomizerModal({
               </div>
             </div>
 
-            {/* 5. Óculos (Toggle) */}
-            <div className="flex items-center justify-between rounded-[3px] border-2 border-line bg-ink-950 px-3.5 py-2.5">
-              <div className="flex items-center gap-2.5">
-                <Glasses className="h-5 w-5 text-accent" />
-                <div>
-                  <p className="text-xs font-bold text-white">Óculos</p>
-                  <p className="text-[11px] text-slate-400">Armação pixel art sobre os olhos</p>
+            {/* 4b. Cor do Boné / Gorro (exibida quando Boné ou Gorro estiver selecionado) */}
+            {showCapColorPicker && (
+              <div>
+                <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
+                  {activeAccessory === 'BEANIE' ? 'Cor do gorro / boné' : 'Cor do boné'}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {AVATAR_CAP_COLORS.map((swatch) => {
+                    const selected = activeCapColor.toUpperCase() === swatch.hex.toUpperCase();
+                    return (
+                      <button
+                        key={swatch.hex}
+                        type="button"
+                        onClick={() => setDraft((prev) => ({ ...prev, capColor: swatch.hex }))}
+                        className={`flex h-8 w-8 items-center justify-center rounded-[3px] border-2 transition ${
+                          selected
+                            ? 'scale-105 border-accent'
+                            : 'border-line hover:border-slate-400'
+                        }`}
+                        style={{ backgroundColor: swatch.hex }}
+                        title={swatch.label}
+                      >
+                        {selected && (
+                          <Check className="h-4 w-4 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+            )}
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.glasses}
-                onClick={() => setDraft((prev) => ({ ...prev, glasses: !prev.glasses }))}
-                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-[3px] border-2 transition ${
-                  draft.glasses
-                    ? 'border-accent bg-accent'
-                    : 'border-line bg-ink-800'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-[2px] bg-ink-950 transition ${
-                    draft.glasses ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
+            {/* 5. Barba / Bigode */}
+            <div>
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
+                Barba / bigode
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {AVATAR_FACIAL_HAIR_STYLES.map((style) => {
+                  const selected = activeFacialHair === style;
+                  return (
+                    <button
+                      key={style}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, facialHair: style }))}
+                      className={`rounded-[3px] border-2 px-2 py-1.5 text-center text-[11px] font-semibold transition ${
+                        selected
+                          ? 'border-accent bg-ink-800 text-white'
+                          : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                      }`}
+                    >
+                      {AVATAR_FACIAL_HAIR_LABELS[style]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 6. Acessório */}
+            <div>
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
+                Acessório
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {AVATAR_ACCESSORIES.map((acc) => {
+                  const selected = activeAccessory === acc;
+                  return (
+                    <button
+                      key={acc}
+                      type="button"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          accessory: acc,
+                          glasses: acc === 'GLASSES',
+                        }))
+                      }
+                      className={`flex items-center justify-center gap-1.5 rounded-[3px] border-2 px-2 py-1.5 text-[11px] font-semibold transition ${
+                        selected
+                          ? 'border-accent bg-ink-800 text-white'
+                          : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                      }`}
+                    >
+                      <AccessoryIcon accessory={acc} />
+                      <span>{AVATAR_ACCESSORY_LABELS[acc]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 7. Item na Mão */}
+            <div>
+              <span className="font-display mb-1.5 block text-xs font-bold text-slate-300">
+                Item na mão
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {AVATAR_HAND_ITEMS.map((item) => {
+                  const selected = activeHandItem === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, handItem: item }))}
+                      className={`flex items-center justify-center gap-1.5 rounded-[3px] border-2 px-2 py-1.5 text-[11px] font-semibold transition ${
+                        selected
+                          ? 'border-accent bg-ink-800 text-white'
+                          : 'border-line bg-ink-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                      }`}
+                    >
+                      <HandItemIcon item={item} />
+                      <span>{AVATAR_HAND_ITEM_LABELS[item]}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

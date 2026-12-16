@@ -7,6 +7,7 @@ import { prisma as defaultPrisma } from './lib/prisma.js';
 import { createRealtimeHub, type RealtimeHub } from './lib/socket.js';
 import { registerHandoffRoutes } from './routes/handoffs.routes.js';
 import { registerHealthRoutes } from './routes/health.routes.js';
+import { registerKnowledgeRoutes } from './routes/knowledge.routes.js';
 import { registerScheduleRoutes } from './routes/schedules.routes.js';
 import { registerStateRoutes } from './routes/state.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
@@ -40,6 +41,22 @@ export async function buildServer(
     credentials: true,
   });
 
+  // Permite requisições DELETE (ou sem payload) mesmo quando o cliente envia Content-Type: application/json com corpo vazio
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+    const raw = typeof body === 'string' ? body.trim() : '';
+    if (!raw) {
+      done(null, undefined);
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (err) {
+      const parseErr = err as Error & { statusCode?: number };
+      parseErr.statusCode = 400;
+      done(parseErr, undefined);
+    }
+  });
+
   registerErrorHandler(app);
 
   const realtime = createRealtimeHub(app.server, corsOrigin, app.log);
@@ -62,6 +79,7 @@ export async function buildServer(
   registerUserRoutes(app, prisma, realtime);
   registerHandoffRoutes(app, prisma, realtime);
   registerScheduleRoutes(app, prisma, realtime, scheduleWorker);
+  registerKnowledgeRoutes(app, prisma, realtime);
 
   return {
     app,

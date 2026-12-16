@@ -15,20 +15,47 @@ export type HandoffStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
 
 export type PrepStatus = 'NONE' | 'PENDING' | 'ASSUMED' | 'DONE';
 
+export type KnowledgeCategory =
+  | 'FORMATTING'
+  | 'TROUBLESHOOTING'
+  | 'ROOM_SETUP'
+  | 'NETWORK_INFRA';
+
 export type RoomVisualState =
   | 'FREE'
   | 'PREP_PENDING'
   | 'TECH_ACTIVE'
   | 'HANDOFF_ALERT';
 
-export type HairStyle = 'short' | 'ponytail' | 'curly' | 'cap' | 'bald';
+export type HairStyle =
+  | 'SHORT'
+  | 'UNDERCUT'
+  | 'SIDE_PART'
+  | 'CURLY'
+  | 'AFRO'
+  | 'MEDIUM'
+  | 'LONG'
+  | 'PONYTAIL'
+  | 'BUN'
+  | 'CAP'
+  | 'BALD';
+
+export type FacialHairStyle = 'NONE' | 'STUBBLE' | 'GOATEE' | 'FULL_BEARD';
+
+export type AvatarAccessory = 'NONE' | 'GLASSES' | 'HEADSET' | 'BEANIE';
+
+export type AvatarHandItem = 'TABLET' | 'COFFEE' | 'LAPTOP' | 'CABLE';
 
 export interface AvatarConfig {
   skinTone: string;
   shirtColor: string;
   hairStyle: HairStyle;
   hairColor: string;
+  capColor?: string;
   glasses: boolean;
+  facialHair?: FacialHairStyle;
+  accessory?: AvatarAccessory;
+  handItem?: AvatarHandItem;
 }
 
 export interface SpawnOffset {
@@ -205,4 +232,46 @@ export interface ScheduleSyncStatusDTO {
   lastError: string | null;
   lastSyncedCount: number;
   portalOffline: boolean;
+}
+
+export interface KnowledgeEntryDTO {
+  id: string;
+  title: string;
+  category: KnowledgeCategory;
+  problemSummary: string;
+  steps: string[];
+  tags: string[];
+  roomId: string | null;
+  room?: {
+    id: string;
+    code: string;
+    name: string;
+    floorId: string;
+  } | null;
+  createdById: string;
+  createdBy?: Pick<UserSummaryDTO, 'id' | 'name' | 'username' | 'avatarColor'>;
+  updatedById: string | null;
+  updatedBy?: Pick<UserSummaryDTO, 'id' | 'name' | 'username' | 'avatarColor'> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateKnowledgePayload {
+  title: string;
+  category: KnowledgeCategory;
+  problemSummary: string;
+  steps: string[];
+  tags: string[];
+  roomId?: string | null;
+  userId: string;
+}
+
+export interface UpdateKnowledgePayload {
+  title?: string;
+  category?: KnowledgeCategory;
+  problemSummary?: string;
+  steps?: string[];
+  tags?: string[];
+  roomId?: string | null;
+  userId?: string;
 }
